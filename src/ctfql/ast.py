@@ -10,8 +10,6 @@ library converts them into its own objects.
                             ))
     P(Y=1 | X=0)            Query((Atom("Y", 1),), evidence=(Atom("X", 0),))
     P(..) - 0.5 * P(..)     Expression(((1.0, q1), (-0.5, q2)))
-    Y_{X=1} >= Y_{X=0}      Monotonicity("Y", upper=(Assignment("X", 1),),
-                                          lower=(Assignment("X", 0),))
 
 Every node validates itself on construction and raises `ValueError` if it is malformed.
 """
@@ -20,7 +18,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-__all__ = ["Assignment", "Potential", "Atom", "Query", "Expression", "Monotonicity", "Node"]
+__all__ = ["Assignment", "Potential", "Atom", "Query", "Expression", "Node"]
 
 
 def _check_name(name: object, what: str) -> None:
@@ -158,25 +156,5 @@ class Expression:
             )
 
 
-@dataclass(frozen=True, slots=True)
-class Monotonicity:
-    """The constraint `variable_{upper} >= variable_{lower}` for every unit."""
-
-    variable: str
-    upper: tuple[Assignment, ...]
-    lower: tuple[Assignment, ...]
-
-    def __post_init__(self) -> None:
-        _check_name(self.variable, "Variable name")
-        for side, subscript in (("upper", self.upper), ("lower", self.lower)):
-            _check_subscript(subscript, f"The {side} subscript")
-            if not subscript:
-                raise ValueError(f"The {side} subscript cannot be empty")
-            if not _is_flat(subscript):
-                raise ValueError("Monotonicity constraints cannot use nested interventions")
-        if set(self.upper) == set(self.lower):
-            raise ValueError("Both sides have the same interventions")
-
-
-Node = Query | Expression | Monotonicity
+Node = Query | Expression
 """Any top-level result of `ctfql.parse`."""

@@ -36,9 +36,10 @@ uv add "ctfql @ git+https://github.com/Erhtric/ctfql" --tag v0.1.0
 | `P(Y_{X=1}=1) - P(Y_{X=0}=1)` | linear combination (ACE) | `Expression` |
 | `0.5 * P(Y=1) + 2 P(Y=0)` | weights, with optional `*` | `Expression` |
 | `P(Y_{X=1, M_{X=0}}=1)` | nested intervention: M set to M_{X=0} | `Query` |
-| `Y_{X=1} >= Y_{X=0}` | monotonicity (`<=` also accepted) | `Monotonicity` |
 
-`parse` returns a `Query` when the text is a single query with weight 1, an `Expression` otherwise, and a `Monotonicity` for text containing `>=` or `<=`. `parse_query`, `parse_expression` and `parse_monotonicity` each accept only their own construct.
+`parse` returns a `Query` when the text is a single query with weight 1, and an `Expression` otherwise. `parse_query` and `parse_expression` each accept only their own construct.
+
+ctfql describes queries only. Assumptions and constraints on a model, such as monotonicity, belong to the library that uses the query, and each library provides its own API for them.
 
 Conventions:
 - **Names** are a letter followed by letters and digits. `_` starts a subscript, so a name that contains it (or any other character) must be written in backticks, e.g. `` `my_var` ``.
@@ -58,7 +59,6 @@ subscript      := "_" "{" intervention ("," intervention)* "}"
 intervention   := NAME "=" INT | NAME flat_subscript
 flat_subscript := "_" "{" NAME "=" INT ("," NAME "=" INT)* "}"
 assignment     := NAME "=" INT
-monotonicity   := NAME flat_subscript (">=" | "<=") NAME flat_subscript
 ```
 
 ### Errors
@@ -83,9 +83,8 @@ All nodes are frozen, hashable dataclasses in `ctfql.ast`, and they validate the
 | `Atom` | `variable: str`, `value: int`, `subscript: tuple[Assignment, ...]` | `Y_{X=1}=1` |
 | `Query` | `atoms: tuple[Atom, ...]`, `evidence: tuple[Atom, ...]` | `P(Y_{X=1}=1 \| X=0)` |
 | `Expression` | `terms: tuple[tuple[float, Query], ...]` | `P(…) - 0.5 * P(…)` |
-| `Monotonicity` | `variable: str`, `upper`, `lower: tuple[Assignment, ...]` | `Y_{X=1} >= Y_{X=0}` |
 
-`ctfql.format(node)` writes any `Query`, `Expression` or `Monotonicity` back as text, and `parse(format(node)) == node` always holds.
+`ctfql.format(node)` writes any `Query` or `Expression` back as text, and `parse(format(node)) == node` always holds.
 
 ## Writing an adapter
 

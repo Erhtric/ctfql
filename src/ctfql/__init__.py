@@ -13,18 +13,17 @@ The syntax tree (`ctfql.ast`) holds only strings, numbers and tuples, so any lib
 convert it into its own objects with a small adapter.
 """
 
-from .ast import Assignment, Atom, Expression, Monotonicity, Node, Potential, Query
+from .ast import Assignment, Atom, Expression, Node, Potential, Query
 from .errors import QuerySyntaxError
 from .formatter import format
-from .parser import parse, parse_expression, parse_monotonicity, parse_query
+from .parser import parse, parse_expression, parse_query
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "Assignment",
     "Atom",
     "Expression",
-    "Monotonicity",
     "Node",
     "Potential",
     "Query",
@@ -32,7 +31,6 @@ __all__ = [
     "format",
     "parse",
     "parse_expression",
-    "parse_monotonicity",
     "parse_query",
     "__version__",
 ]

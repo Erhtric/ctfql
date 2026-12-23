@@ -2,7 +2,7 @@
 
 import pytest
 
-from ctfql import Assignment, Atom, Expression, Monotonicity, Potential, Query
+from ctfql import Assignment, Atom, Expression, Potential, Query
 
 
 def sub(**assignments):
@@ -30,14 +30,6 @@ def sub(**assignments):
                 ((1.0, Query((Atom("Y", 1),), (Atom("X", 0),))), (1.0, Query((Atom("Y", 1),))))
             ),
             "same evidence",
-        ),
-        (lambda: Monotonicity("Y", upper=(), lower=sub(X=0)), "cannot be empty"),
-        (lambda: Monotonicity("Y", upper=sub(X=1), lower=sub(X=1)), "same interventions"),
-        (
-            lambda: Monotonicity(
-                "Y", upper=(Assignment("M", Potential("M", sub(X=1))),), lower=sub(M=0)
-            ),
-            "nested",
         ),
     ],
 )

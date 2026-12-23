@@ -10,7 +10,6 @@ Grammar (whitespace is ignored)::
     intervention   := NAME "=" INT | NAME flat_subscript    (the second form is nested)
     flat_subscript := "_" "{" NAME "=" INT ("," NAME "=" INT)* "}"
     assignment     := NAME "=" INT
-    monotonicity   := NAME flat_subscript (">=" | "<=") NAME flat_subscript
 
 NAME is a letter followed by letters and digits, or any text without backticks written between
 backticks (`my_var`). "_" starts a subscript, so it cannot be part of a bare name. INT is a
@@ -22,10 +21,10 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .ast import Assignment, Atom, Expression, Monotonicity, Node, Potential, Query
+from .ast import Assignment, Atom, Expression, Node, Potential, Query
 from .errors import QuerySyntaxError
 
-__all__ = ["parse", "parse_query", "parse_expression", "parse_monotonicity"]
+__all__ = ["parse", "parse_query", "parse_expression"]
 
 
 # ---------------------------------------------------------------------------
@@ -46,7 +45,7 @@ _TOKEN_RE = re.compile(
     | (?P<number>\d+(?:\.\d*)?(?:[eE][+-]?\d+)? | \.\d+(?:[eE][+-]?\d+)?)
     | (?P<quoted>`[^`]+`)
     | (?P<name>[A-Za-z][A-Za-z0-9]*)
-    | (?P<op>>=|<=|[_{}(),|=+\-*])
+    | (?P<op>[_{}(),|=+\-*])
     """,
     re.VERBOSE,
 )
@@ -128,9 +127,6 @@ class _Parser:
     def expect_end(self, hint: str = "") -> None:
         if self.current.kind != "END":
             raise self.error(f"Unexpected {self.describe(self.current)}{hint}")
-
-    def has_comparison(self) -> bool:
-        return any(t.kind == "OP" and t.value in (">=", "<=") for t in self.tokens)
 
     # -- grammar rules -------------------------------------------------------
 
@@ -220,28 +216,6 @@ class _Parser:
         self.expect_op("}")
         return tuple(assignments)
 
-    def monotonicity(self) -> Monotonicity:
-        nested_error = "Monotonicity constraints cannot use nested interventions"
-        left_token = self.current
-        left_var = self.expect_name()
-        left = self.subscript(nested_error)
-        if not self.at_op(">=", "<="):
-            raise self.error(f"Expected '>=' or '<=', found {self.describe(self.current)}")
-        operator = self.advance().value
-        right_token = self.current
-        right_var = self.expect_name()
-        right = self.subscript(nested_error)
-        if left_var != right_var:
-            raise self.error(
-                "Both sides must refer to the same variable, "
-                f"found {left_var!r} and {right_var!r}",
-                right_token,
-            )
-        if set(left) == set(right):
-            raise self.error("Both sides have the same interventions", left_token)
-        upper, lower = (left, right) if operator == ">=" else (right, left)
-        return Monotonicity(left_var, upper=upper, lower=lower)
-
 
 # ---------------------------------------------------------------------------
 # Public API
@@ -274,31 +248,16 @@ def parse_expression(text: str) -> Expression:
     return Expression(tuple(terms))
 
 
-def parse_monotonicity(text: str) -> Monotonicity:
-    """Parse a monotonicity constraint, e.g. "Y_{X=1} >= Y_{X=0}".
-
-    Raises:
-        QuerySyntaxError: If the text is not valid.
-    """
-    parser = _Parser(text)
-    constraint = parser.monotonicity()
-    parser.expect_end()
-    return constraint
-
-
 def parse(text: str) -> Node:
     """Parse any construct of the language.
 
     Returns:
-        A `Monotonicity` for text containing ">=" or "<=". Otherwise a `Query` if the text is a
-        single query with weight 1, else an `Expression`.
+        A `Query` if the text is a single query with weight 1, else an `Expression`.
 
     Raises:
         QuerySyntaxError: If the text is not valid.
     """
     parser = _Parser(text)
-    if parser.has_comparison():
-        return parse_monotonicity(text)
     terms = parser.expression()
     parser.expect_end()
     expression = Expression(tuple(terms))

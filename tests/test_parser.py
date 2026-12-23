@@ -8,14 +8,12 @@ from ctfql import (
     Assignment,
     Atom,
     Expression,
-    Monotonicity,
     Potential,
     Query,
     QuerySyntaxError,
     format,
     parse,
     parse_expression,
-    parse_monotonicity,
     parse_query,
 )
 
@@ -74,12 +72,6 @@ def test_parse_returns_most_specific_type():
     assert isinstance(parse("1 * P(Y=1)"), Query)
     assert isinstance(parse("2 * P(Y=1)"), Expression)
     assert isinstance(parse("P(Y=1) - P(Y=0)"), Expression)
-    assert isinstance(parse("Y_{X=1} >= Y_{X=0}"), Monotonicity)
-
-
-@pytest.mark.parametrize("text", ["Y_{X=1} >= Y_{X=0}", "Y_{X=0} <= Y_{X=1}"])
-def test_parse_monotonicity(text):
-    assert parse_monotonicity(text) == Monotonicity("Y", upper=sub(X=1), lower=sub(X=0))
 
 
 # ---------------------------------------------------------------------------
@@ -97,7 +89,6 @@ def test_parse_monotonicity(text):
         Expression(((1.0, PNS), (-0.25, Y1))),
         Expression(((-1.0, PNS),)),
         Expression(((0.1, PNS), (3.0, Y0))),
-        Monotonicity("Y", upper=sub(X=1, Z=1), lower=sub(X=0, Z=1)),
     ],
 )
 def test_round_trip(node):
@@ -109,7 +100,6 @@ def test_format_matches_notation():
     assert format(Expression(((1.0, PNS), (-0.5, Y1)))) == (
         "P(Y_{X=1}=1, Y_{X=0}=0) - 0.5 * P(Y_{X=1}=1)"
     )
-    assert format(Monotonicity("Y", upper=sub(X=1), lower=sub(X=0))) == "Y_{X=1} >= Y_{X=0}"
     assert format(Query((Atom("Y", 1, (Assignment("M", Potential("M", sub(X=1))),)),))) == (
         "P(Y_{M_{X=1}}=1)"
     )
@@ -140,9 +130,7 @@ def test_format_rejects_empty_expression_and_other_objects():
         ("P(Y=1) $", 7, "Unexpected character"),
         ("P()", 2, "variable name"),
         ("P(Y=1 | X=0) - P(Y=1 | X=1)", 15, "same evidence"),
-        ("Y_{X=1} >= Z_{X=0}", 11, "same variable"),
-        ("Y_{X=1} >= Y_{X=1}", 0, "same interventions"),
-        ("Y_{M_{X=1}} >= Y_{M=0}", 4, "cannot use nested"),
+        ("Y_{X=1} >= Y_{X=0}", 8, "Unexpected character"),
         ("P(Y_{W_{V_{U=0}}}=1)", 9, "one level of nested"),
     ],
 )

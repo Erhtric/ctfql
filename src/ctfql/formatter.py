@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from .ast import Assignment, Atom, Expression, Monotonicity, Node, Potential, Query
+from .ast import Assignment, Atom, Expression, Node, Potential, Query
 
 __all__ = ["format"]
 
@@ -12,7 +12,7 @@ _BARE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9]*")
 
 
 def format(node: Node) -> str:
-    """Write a `Query`, `Expression` or `Monotonicity` in the query language.
+    """Write a `Query` or `Expression` in the query language.
 
     Raises:
         ValueError: For an empty `Expression`, which has no textual form.
@@ -22,10 +22,6 @@ def format(node: Node) -> str:
         return _query(node)
     if isinstance(node, Expression):
         return _expression(node)
-    if isinstance(node, Monotonicity):
-        upper = _target(node.variable, node.upper)
-        lower = _target(node.variable, node.lower)
-        return f"{upper} >= {lower}"
     raise TypeError(f"Cannot format object of type {type(node).__name__}")
 
 
