@@ -1,6 +1,6 @@
 [project]
 name = "ctfql"
-version = "0.2.0"
+version = "0.3.0"
 description = "A small text language for counterfactual queries: P(Y_{X=1}=1 | X=0), with a parser, a formatter and a neutral syntax tree."
 readme = "README.md"
 license = "MIT"
@@ -27,7 +27,11 @@ build-backend = "hatchling.build"
 packages = ["src/ctfql"]
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.8"]
+dev = [
+    "ipykernel>=7.3.0",
+    "pytest>=8",
+    "ruff>=0.8",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "src/ctfql"]

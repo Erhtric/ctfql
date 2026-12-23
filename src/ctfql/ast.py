@@ -1,24 +1,37 @@
 """The neutral syntax tree produced by the parser.
 
-The nodes are frozen dataclasses that hold only strings, integers, floats and tuples. That makes
-them hashable, ordered and free of any library's object model. An adapter in each consuming
+The nodes are frozen dataclasses that hold only strings, integers, fractions and tuples. That
+makes them hashable and free of any library's object model. An adapter in each consuming
 library converts them into its own objects.
 
     Y_{X=0, M_{X=1}}=1      Atom("Y", 1, (
-                                Assignment("X", 0),
                                 Assignment("M", Potential("M", (Assignment("X", 1),))),
+                                Assignment("X", 0),
                             ))
     P(Y=1 | X=0)            Query((Atom("Y", 1),), evidence=(Atom("X", 0),))
-    P(..) - 0.5 * P(..)     Expression(((1.0, q1), (-0.5, q2)))
+    P(Y_{X=x}=y)            Query((Atom("Y", "y", (Assignment("X", "x"),)),))
+    P(..) - 1/2 * P(..)     Expression(((Fraction(1), q1), (Fraction(-1, 2), q2)))
+
+A value is either a non-negative integer or a symbol (a string such as "x" or "x'").
+
+Nodes are canonical: subscripts, the atoms of a query and its evidence are sorted, so two
+nodes that differ only in the order of these parts are equal. An expression keeps its terms in
+order of first appearance, but two expressions with the same terms compare equal.
 
 Every node validates itself on construction and raises `ValueError` if it is malformed.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
+from fractions import Fraction
+from numbers import Rational
 
-__all__ = ["Assignment", "Potential", "Atom", "Query", "Expression", "Node"]
+__all__ = ["Assignment", "Potential", "Atom", "Query", "Expression", "Node", "Value"]
+
+Value = int | str
+"""The value of a variable: a non-negative integer, or a symbol such as "x" or "x'"."""
 
 
 def _check_name(name: object, what: str) -> None:
@@ -27,8 +40,15 @@ def _check_name(name: object, what: str) -> None:
 
 
 def _check_value(value: object, what: str) -> None:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise ValueError(f"{what} must be a non-negative integer, got {value!r}")
+    if isinstance(value, str):
+        if value and "`" not in value:
+            return
+    elif isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return
+    raise ValueError(
+        f"{what} must be a non-negative integer or a non-empty symbol without backticks, "
+        f"got {value!r}"
+    )
 
 
 def _check_subscript(subscript: tuple[Assignment, ...], what: str) -> None:
@@ -42,6 +62,31 @@ def _check_subscript(subscript: tuple[Assignment, ...], what: str) -> None:
 
 def _is_flat(subscript: tuple[Assignment, ...]) -> bool:
     return all(not isinstance(a.value, Potential) for a in subscript)
+
+
+# Sort keys. Integers come before symbols, and plain values before potentials, so that keys of
+# different kinds never compare an int with a str.
+
+
+def _value_key(value: Value | Potential) -> tuple:
+    if isinstance(value, Potential):
+        return (2, 0, "", _subscript_key(value.subscript))
+    if isinstance(value, str):
+        return (1, 0, value, ())
+    return (0, value, "", ())
+
+
+def _subscript_key(subscript: tuple[Assignment, ...]) -> tuple:
+    return tuple((a.variable, _value_key(a.value)) for a in subscript)
+
+
+def _atom_key(atom: Atom) -> tuple:
+    return (atom.variable, _subscript_key(atom.subscript), _value_key(atom.value))
+
+
+def _sorted_subscript(subscript: tuple[Assignment, ...]) -> tuple[Assignment, ...]:
+    # Variables in a subscript are unique, so the name alone fixes the order.
+    return tuple(sorted(subscript, key=lambda a: a.variable))
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,14 +106,15 @@ class Potential:
             raise ValueError(f"Nested variable {self.variable} needs a non-empty subscript")
         if not _is_flat(self.subscript):
             raise ValueError("Only one level of nested interventions is supported")
+        object.__setattr__(self, "subscript", _sorted_subscript(self.subscript))
 
 
 @dataclass(frozen=True, slots=True)
 class Assignment:
-    """One entry of a subscript: `X=1`, or `M=M_{X=1}` for a nested intervention."""
+    """One entry of a subscript: `X=1`, `X=x`, or `M=M_{X=1}` for a nested intervention."""
 
     variable: str
-    value: int | Potential
+    value: Value | Potential
 
     def __post_init__(self) -> None:
         _check_name(self.variable, "Variable name")
@@ -87,18 +133,23 @@ class Atom:
     """An atomic proposition `Y_{subscript}=value`; with an empty subscript, `Y=value`."""
 
     variable: str
-    value: int
+    value: Value
     subscript: tuple[Assignment, ...] = ()
 
     def __post_init__(self) -> None:
         _check_name(self.variable, "Variable name")
         _check_value(self.value, f"Value of {self.variable}")
         _check_subscript(self.subscript, f"Subscript of {self.variable}")
+        object.__setattr__(self, "subscript", _sorted_subscript(self.subscript))
 
 
 @dataclass(frozen=True, slots=True)
 class Query:
-    """A conjunction of atoms with optional evidence: `P(atom, ... | X=0, ...)`."""
+    """A conjunction of atoms with optional evidence: `P(atom, ... | atom, ...)`.
+
+    Evidence atoms may be counterfactual (`P(Y_{X=1}=1 | Y_{X=0}=0)`). Each target (a variable
+    with its subscript) may appear in the evidence only once.
+    """
 
     atoms: tuple[Atom, ...]
     evidence: tuple[Atom, ...] = ()
@@ -106,54 +157,62 @@ class Query:
     def __post_init__(self) -> None:
         if not isinstance(self.atoms, tuple) or not self.atoms:
             raise ValueError("A query needs at least one atom")
-        if not all(isinstance(a, Atom) for a in self.atoms + self.evidence):
-            raise ValueError("Query atoms and evidence must be Atom instances")
-        if any(e.subscript for e in self.evidence):
-            raise ValueError("Evidence atoms cannot have interventions")
-        names = [e.variable for e in self.evidence]
-        duplicates = sorted({n for n in names if names.count(n) > 1})
-        if duplicates:
-            raise ValueError(f"Evidence on {duplicates} given more than once")
+        if not isinstance(self.evidence, tuple) or not all(
+            isinstance(a, Atom) for a in self.atoms + self.evidence
+        ):
+            raise ValueError("Query atoms and evidence must be tuples of Atom")
+        seen: set[tuple[str, tuple[Assignment, ...]]] = set()
+        repeated: set[str] = set()
+        for e in self.evidence:
+            target = (e.variable, e.subscript)  # subscripts are already sorted
+            if target in seen:
+                repeated.add(e.variable)
+            seen.add(target)
+        if repeated:
+            raise ValueError(f"Evidence on {sorted(repeated)} given more than once")
+        object.__setattr__(self, "atoms", tuple(sorted(self.atoms, key=_atom_key)))
+        object.__setattr__(self, "evidence", tuple(sorted(self.evidence, key=_atom_key)))
 
-    @property
-    def evidence_key(self) -> frozenset[tuple[str, int]]:
-        """The evidence as an order-independent set of (variable, value) pairs."""
-        return frozenset((e.variable, e.value) for e in self.evidence)
+
+def _weight(weight: object) -> Fraction:
+    if isinstance(weight, Rational) and not isinstance(weight, bool):
+        return Fraction(weight)
+    if isinstance(weight, float) and math.isfinite(weight):
+        # Read the float as the decimal it prints as: 0.1 is 1/10, not 3602879701896397/2**55.
+        return Fraction(repr(weight))
+    raise ValueError(f"A weight must be a finite number, got {weight!r}")
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, eq=False)
 class Expression:
     """A linear combination of queries: `w_1 * P(...) + w_2 * P(...) + ...`.
 
-    Weights of repeated queries are added and zero weights are dropped, so `terms` lists each
-    query at most once, in order of first appearance. All queries must share the same evidence,
-    so a conditional expression has a single denominator.
+    Weights are exact `Fraction`s; ints, floats and fractions are accepted, and a float is read as
+    the decimal it prints as (0.1 is 1/10). Weights of repeated queries are added and zero weights
+    are dropped, so `terms` lists each query at most once, in order of first appearance. Equality
+    and hashing ignore that order. The empty expression stands for the constant 0.
     """
 
-    terms: tuple[tuple[float, Query], ...]
+    terms: tuple[tuple[Fraction, Query], ...]
 
     def __post_init__(self) -> None:
-        merged: dict[Query, float] = {}
+        if not isinstance(self.terms, tuple):
+            raise ValueError("Expression terms must be a tuple of (weight, Query) pairs")
+        merged: dict[Query, Fraction] = {}
         for term in self.terms:
-            if (
-                not isinstance(term, tuple)
-                or len(term) != 2
-                or isinstance(term[0], bool)
-                or not isinstance(term[0], (int, float))
-                or not isinstance(term[1], Query)
-            ):
+            if not isinstance(term, tuple) or len(term) != 2 or not isinstance(term[1], Query):
                 raise ValueError(f"Each term must be a (weight, Query) pair, got {term!r}")
             weight, query = term
-            merged[query] = merged.get(query, 0.0) + float(weight)
-        object.__setattr__(
-            self, "terms", tuple((w, q) for q, w in merged.items() if w != 0.0)
-        )
-        evidence = {q.evidence_key for _, q in self.terms}
-        if len(evidence) > 1:
-            raise ValueError(
-                "All queries in an expression must have the same evidence, found "
-                + " and ".join(sorted(str(sorted(e)) for e in evidence))
-            )
+            merged[query] = merged.get(query, Fraction(0)) + _weight(weight)
+        object.__setattr__(self, "terms", tuple((w, q) for q, w in merged.items() if w != 0))
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Expression):
+            return NotImplemented
+        return frozenset(self.terms) == frozenset(other.terms)
+
+    def __hash__(self) -> int:
+        return hash(frozenset(self.terms))
 
 
 Node = Query | Expression

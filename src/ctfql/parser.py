@@ -2,26 +2,29 @@
 
 Grammar (whitespace is ignored)::
 
-    expression     := ["+" | "-"] term (("+" | "-") term)*
-    term           := [NUMBER ["*"]] query
-    query          := "P" "(" atom ("," atom)* ["|" assignment ("," assignment)*] ")"
-    atom           := NAME [subscript] "=" INT
+    expression     := "0" | ["+" | "-"] term (("+" | "-") term)*
+    term           := [weight ["*"]] query
+    weight         := NUMBER ["/" NUMBER]
+    query          := "P" "(" atom ("," atom)* ["|" atom ("," atom)*] ")"
+    atom           := NAME [subscript] "=" value
     subscript      := "_" "{" intervention ("," intervention)* "}"
-    intervention   := NAME "=" INT | NAME flat_subscript    (the second form is nested)
-    flat_subscript := "_" "{" NAME "=" INT ("," NAME "=" INT)* "}"
-    assignment     := NAME "=" INT
+    intervention   := NAME "=" value | NAME flat_subscript    (the second form is nested)
+    flat_subscript := "_" "{" NAME "=" value ("," NAME "=" value)* "}"
+    value          := INT | SYMBOL
 
 NAME is a letter followed by letters and digits, or any text without backticks written between
-backticks (`my_var`). "_" starts a subscript, so it cannot be part of a bare name. INT is a
-non-negative integer; NUMBER (a weight) may also be a decimal or use an exponent.
+backticks (`my_var`). "_" starts a subscript, so it cannot be part of a bare name. A SYMBOL is
+written like a NAME but may end in primes (x, x', y0''). INT is a non-negative integer; NUMBER
+(a weight) may also be a decimal or use an exponent. "0" alone is the empty expression.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from fractions import Fraction
 
-from .ast import Assignment, Atom, Expression, Node, Potential, Query
+from .ast import Assignment, Atom, Expression, Node, Potential, Query, Value
 from .errors import QuerySyntaxError
 
 __all__ = ["parse", "parse_query", "parse_expression"]
@@ -37,6 +40,7 @@ class _Token:
     kind: str  # NAME, NUMBER, OP or END
     value: str
     position: int
+    quoted: bool = False
 
 
 _TOKEN_RE = re.compile(
@@ -44,8 +48,8 @@ _TOKEN_RE = re.compile(
     (?P<space>\s+)
     | (?P<number>\d+(?:\.\d*)?(?:[eE][+-]?\d+)? | \.\d+(?:[eE][+-]?\d+)?)
     | (?P<quoted>`[^`]+`)
-    | (?P<name>[A-Za-z][A-Za-z0-9]*)
-    | (?P<op>[_{}(),|=+\-*])
+    | (?P<name>[A-Za-z][A-Za-z0-9]*'*)
+    | (?P<op>[_{}(),|=+\-*/])
     """,
     re.VERBOSE,
 )
@@ -62,7 +66,7 @@ def _tokenize(text: str) -> list[_Token]:
         if kind == "number":
             tokens.append(_Token("NUMBER", value, pos))
         elif kind == "quoted":
-            tokens.append(_Token("NAME", value[1:-1], pos))
+            tokens.append(_Token("NAME", value[1:-1], pos, quoted=True))
         elif kind == "name":
             tokens.append(_Token("NAME", value, pos))
         elif kind == "op":
@@ -73,10 +77,8 @@ def _tokenize(text: str) -> list[_Token]:
 
 
 # ---------------------------------------------------------------------------
-# Parser: one method per grammar rule
+# Parser: explicit methods for the grammar (1 method 1 rule)
 # ---------------------------------------------------------------------------
-
-
 class _Parser:
     def __init__(self, text: str):
         self.text = text
@@ -88,6 +90,9 @@ class _Parser:
     @property
     def current(self) -> _Token:
         return self.tokens[self.index]
+
+    def peek(self) -> _Token:
+        return self.tokens[min(self.index + 1, len(self.tokens) - 1)]
 
     def error(self, message: str, token: _Token | None = None) -> QuerySyntaxError:
         token = token or self.current
@@ -111,18 +116,33 @@ class _Parser:
         return self.advance()
 
     def expect_name(self) -> str:
-        if self.current.kind != "NAME":
-            raise self.error(f"Expected a variable name, found {self.describe(self.current)}")
+        token = self.current
+        if token.kind != "NAME":
+            raise self.error(f"Expected a variable name, found {self.describe(token)}")
+        if not token.quoted and "'" in token.value:
+            raise self.error(
+                f"Primes are only allowed in symbolic values, not in the name {token.value!r}"
+            )
         return self.advance().value
 
-    def expect_value(self) -> int:
+    def expect_value(self) -> Value:
         token = self.current
+        if token.kind == "NAME":
+            return self.advance().value
         if token.kind != "NUMBER" or not token.value.isdigit():
             raise self.error(
-                f"Expected a value (a non-negative integer), found {self.describe(token)}"
+                "Expected a value (a non-negative integer or a symbol), "
+                f"found {self.describe(token)}"
             )
         self.advance()
         return int(token.value)
+
+    def expect_number(self) -> Fraction:
+        token = self.current
+        if token.kind != "NUMBER":
+            raise self.error(f"Expected a number, found {self.describe(token)}")
+        self.advance()
+        return Fraction(token.value)
 
     def expect_end(self, hint: str = "") -> None:
         if self.current.kind != "END":
@@ -130,30 +150,34 @@ class _Parser:
 
     # -- grammar rules -------------------------------------------------------
 
-    def expression(self) -> list[tuple[float, Query]]:
-        terms: list[tuple[float, Query]] = []
-        evidence_of_first: frozenset[tuple[str, int]] | None = None
-        sign = 1.0
+    def expression(self) -> list[tuple[Fraction, Query]]:
+        if self.current.kind == "NUMBER" and self.peek().kind == "END":
+            token = self.current
+            if self.expect_number() != 0:
+                raise self.error("A constant expression can only be 0", token)
+            return []
+        terms: list[tuple[Fraction, Query]] = []
+        sign = 1
         if self.at_op("+", "-"):
-            sign = -1.0 if self.advance().value == "-" else 1.0
+            sign = -1 if self.advance().value == "-" else 1
         while True:
-            start = self.current
             weight, query = self.term()
-            if evidence_of_first is None:
-                evidence_of_first = query.evidence_key
-            elif query.evidence_key != evidence_of_first:
-                raise self.error(
-                    "All queries in an expression must have the same evidence", start
-                )
             terms.append((sign * weight, query))
             if not self.at_op("+", "-"):
                 return terms
-            sign = -1.0 if self.advance().value == "-" else 1.0
+            sign = -1 if self.advance().value == "-" else 1
 
-    def term(self) -> tuple[float, Query]:
-        weight = 1.0
+    def term(self) -> tuple[Fraction, Query]:
+        weight = Fraction(1)
         if self.current.kind == "NUMBER":
-            weight = float(self.advance().value)
+            weight = self.expect_number()
+            if self.at_op("/"):
+                self.advance()
+                token = self.current
+                denominator = self.expect_number()
+                if denominator == 0:
+                    raise self.error("Division by zero", token)
+                weight /= denominator
             if self.at_op("*"):
                 self.advance()
         return weight, self.query()
@@ -172,12 +196,12 @@ class _Parser:
         if self.at_op("|"):
             self.advance()
             while True:
-                name_token = self.current
-                name = self.expect_name()
-                if any(e.variable == name for e in evidence):
-                    raise self.error(f"Evidence on {name!r} given twice", name_token)
-                self.expect_op("=")
-                evidence.append(Atom(name, self.expect_value()))
+                start = self.current
+                atom = self.atom()
+                target = (atom.variable, atom.subscript)
+                if any((e.variable, e.subscript) == target for e in evidence):
+                    raise self.error(f"Evidence on {atom.variable!r} given twice", start)
+                evidence.append(atom)
                 if not self.at_op(","):
                     break
                 self.advance()
@@ -235,12 +259,13 @@ def parse_query(text: str) -> Query:
 
 
 def parse_expression(text: str) -> Expression:
-    """Parse a linear combination of queries, e.g. "P(Y_{X=1}=1) - 0.5 * P(Y_{X=0}=1)".
+    """Parse a linear combination of queries, e.g. "P(Y_{X=1}=1) - 1/2 * P(Y_{X=0}=1)".
 
-    Weights of repeated queries are added; queries whose weights cancel are dropped.
+    Weights are exact fractions. Weights of repeated queries are added and queries whose weights
+    cancel are dropped. "0" is the empty expression.
 
     Raises:
-        QuerySyntaxError: If the text is not valid, or the queries have different evidence.
+        QuerySyntaxError: If the text is not valid.
     """
     parser = _Parser(text)
     terms = parser.expression()
@@ -261,6 +286,6 @@ def parse(text: str) -> Node:
     terms = parser.expression()
     parser.expect_end()
     expression = Expression(tuple(terms))
-    if len(expression.terms) == 1 and len(terms) == 1 and expression.terms[0][0] == 1.0:
+    if len(expression.terms) == 1 and len(terms) == 1 and expression.terms[0][0] == 1:
         return expression.terms[0][1]
     return expression

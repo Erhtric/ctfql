@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.0 (2026-12-23)
+
+**Breaking:** nodes are canonical, weights are exact, and the language no longer restricts evidence.
+
+- **Canonical order:** subscripts, the atoms of a query and its evidence are sorted on construction,
+  so `P(Y=1, X=0) == P(X=0, Y=1)` and reordered queries merge in an expression. `format` writes the
+  sorted order. `Expression` equality and hashing ignore the order of terms.
+- **Exact weights:** `Expression` weights are `fractions.Fraction`. Floats are read as the decimal
+  they print as (`0.1` is `1/10`), so `0.1 P + 0.2 P - 0.3 P` cancels. Weights can be written as
+  ratios (`1/3 P(Y=1)`); `format` writes exact decimals when possible and ratios otherwise.
+- **Empty expression:** written `0`; `format(Expression(()))` returns `"0"` and `parse("0")` reads it.
+- **Evidence:**
+  - may be counterfactual (`P(Y_{X=1}=1 | Y_{X=0}=0)`); a target may appear in the evidence once;
+  - terms of an expression may have different evidence. The shared-denominator rule moved to
+    the consuming library;
+  - **Removed:** `Query.evidence_key`.
+- **Symbolic values:** values can be symbols (`P(Y_{X=x}=y | X=x')`), stored as `str`. `ctfql.Value`
+  is `int | str`. Primes are allowed in symbols but not in variable names.
+
 ## 0.2.0 (2026-12-23)
 
 **Breaking:** ctfql now describes queries only.

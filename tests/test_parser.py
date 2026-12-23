@@ -1,6 +1,7 @@
 """Parsing, formatting and error reporting."""
 
 import re
+from fractions import Fraction
 
 import pytest
 
@@ -44,6 +45,21 @@ Y0 = Query((Atom("Y", 1, sub(X=0)),))
             Query((Atom("Y", 1, (Assignment("X", 0), Assignment("M", Potential("M", sub(X=1))))),)),
         ),
         ("P(`my_var`_{X1=1}=0)", Query((Atom("my_var", 0, sub(X1=1)),))),
+        ("P(Y_{X=0}=0, Y_{X=1}=1)", PNS),
+        (
+            "P(Y_{X=x}=y, Y_{X=x'}=y')",
+            Query((Atom("Y", "y", sub(X="x")), Atom("Y", "y'", sub(X="x'")))),
+        ),
+        ("P(Y=`y 1`)", Query((Atom("Y", "y 1"),))),
+        ("P(`X'`=1)", Query((Atom("X'", 1),))),
+        (
+            "P(Y_{X=1}=1 | Y_{X=0}=0, X=0)",
+            Query((Atom("Y", 1, sub(X=1)),), (Atom("X", 0), Atom("Y", 0, sub(X=0)))),
+        ),
+        (
+            "P(Y_{X=1}=1 | Y_{X=0}=0, Y=0)",
+            Query((Atom("Y", 1, sub(X=1)),), (Atom("Y", 0), Atom("Y", 0, sub(X=0)))),
+        ),
         ("P(P_{X=1}=1)", Query((Atom("P", 1, sub(X=1)),))),
     ],
 )
@@ -55,12 +71,25 @@ def test_parse_query(text, expected):
 @pytest.mark.parametrize(
     "text, expected",
     [
-        ("P(Y_{X=1}=1) - P(Y_{X=0}=1)", ((1.0, Y1), (-1.0, Y0))),
-        ("0.5 * P(Y_{X=1}=1) + 0.5 * P(Y_{X=0}=1)", ((0.5, Y1), (0.5, Y0))),
-        ("-2P(Y_{X=1}=1)", ((-2.0, Y1),)),
-        ("+P(Y_{X=1}=1) + 1e-1 * P(Y_{X=0}=1)", ((1.0, Y1), (0.1, Y0))),
-        ("P(Y_{X=1}=1) + P(Y_{X=1}=1)", ((2.0, Y1),)),
-        ("P(Y_{X=1}=1) - P(Y_{X=1}=1) + P(Y_{X=0}=1)", ((1.0, Y0),)),
+        ("P(Y_{X=1}=1) - P(Y_{X=0}=1)", ((1, Y1), (-1, Y0))),
+        ("0.5 * P(Y_{X=1}=1) + 0.5 * P(Y_{X=0}=1)", ((Fraction(1, 2), Y1), (Fraction(1, 2), Y0))),
+        ("-2P(Y_{X=1}=1)", ((-2, Y1),)),
+        ("+P(Y_{X=1}=1) + 1e-1 * P(Y_{X=0}=1)", ((1, Y1), (Fraction(1, 10), Y0))),
+        ("1/3 P(Y_{X=1}=1) - 0.5/2 * P(Y_{X=0}=1)", ((Fraction(1, 3), Y1), (Fraction(-1, 4), Y0))),
+        ("P(Y_{X=1}=1) + P(Y_{X=1}=1)", ((2, Y1),)),
+        ("P(Y_{X=1}=1) - P(Y_{X=1}=1) + P(Y_{X=0}=1)", ((1, Y0),)),
+        ("0.1 P(Y=1) + 0.2 P(Y=1) - 0.3 P(Y=1)", ()),
+        ("P(Y=1, X=0) - P(X=0, Y=1)", ()),
+        ("P(Y=1) - P(Y=1)", ()),
+        ("0", ()),
+        ("0.0", ()),
+        (
+            "P(Y=1 | X=1) - P(Y=1 | X=0)",
+            (
+                (1, Query((Atom("Y", 1),), (Atom("X", 1),))),
+                (-1, Query((Atom("Y", 1),), (Atom("X", 0),))),
+            ),
+        ),
     ],
 )
 def test_parse_expression(text, expected):
@@ -72,6 +101,7 @@ def test_parse_returns_most_specific_type():
     assert isinstance(parse("1 * P(Y=1)"), Query)
     assert isinstance(parse("2 * P(Y=1)"), Expression)
     assert isinstance(parse("P(Y=1) - P(Y=0)"), Expression)
+    assert parse("0") == Expression(())
 
 
 # ---------------------------------------------------------------------------
@@ -89,6 +119,16 @@ def test_parse_returns_most_specific_type():
         Expression(((1.0, PNS), (-0.25, Y1))),
         Expression(((-1.0, PNS),)),
         Expression(((0.1, PNS), (3.0, Y0))),
+        Expression(((Fraction(1, 3), PNS), (Fraction(-22, 7), Y0))),
+        Expression(()),
+        Query((Atom("Y", "y'", sub(X="x")),), (Atom("Y", "y", sub(X="x'")), Atom("X", "x'"))),
+        Query((Atom("Y", "my value", sub(X="1")),)),
+        Expression(
+            (
+                (1, Query((Atom("Y", 1),), (Atom("X", 1),))),
+                (-1, Query((Atom("Y", 1),), (Atom("X", 0),))),
+            )
+        ),
     ],
 )
 def test_round_trip(node):
@@ -96,18 +136,20 @@ def test_round_trip(node):
 
 
 def test_format_matches_notation():
-    assert format(PNS) == "P(Y_{X=1}=1, Y_{X=0}=0)"
+    assert format(PNS) == "P(Y_{X=0}=0, Y_{X=1}=1)"
     assert format(Expression(((1.0, PNS), (-0.5, Y1)))) == (
-        "P(Y_{X=1}=1, Y_{X=0}=0) - 0.5 * P(Y_{X=1}=1)"
+        "P(Y_{X=0}=0, Y_{X=1}=1) - 0.5 * P(Y_{X=1}=1)"
     )
+    assert format(Expression(((Fraction(1, 3), Y1),))) == "1/3 * P(Y_{X=1}=1)"
+    assert format(parse("P(Y_{X=x}=y' | X=x')")) == "P(Y_{X=x}=y' | X=x')"
+    assert format(Query((Atom("Y", "1"),))) == "P(Y=`1`)"
     assert format(Query((Atom("Y", 1, (Assignment("M", Potential("M", sub(X=1))),)),))) == (
         "P(Y_{M_{X=1}}=1)"
     )
 
 
-def test_format_rejects_empty_expression_and_other_objects():
-    with pytest.raises(ValueError, match="empty"):
-        format(Expression(()))
+def test_format_writes_empty_expression_as_zero_and_rejects_other_objects():
+    assert format(Expression(())) == "0"
     with pytest.raises(TypeError):
         format("P(Y=1)")
 
@@ -129,7 +171,13 @@ def test_format_rejects_empty_expression_and_other_objects():
         ("P(Y=1) P(Y=0)", 7, "Unexpected"),
         ("P(Y=1) $", 7, "Unexpected character"),
         ("P()", 2, "variable name"),
-        ("P(Y=1 | X=0) - P(Y=1 | X=1)", 15, "same evidence"),
+        ("P(Y=1 | Y_{X=0}=0, Y_{X=0}=1)", 19, "given twice"),
+        ("P(X'=1)", 2, "Primes are only allowed"),
+        ("P(Y_{X'=1}=1)", 5, "Primes are only allowed"),
+        ("1/0 P(Y=1)", 2, "Division by zero"),
+        ("1/ P(Y=1)", 3, "Expected a number"),
+        ("2", 0, "can only be 0"),
+        ("", 0, "Expected a query"),
         ("Y_{X=1} >= Y_{X=0}", 8, "Unexpected character"),
         ("P(Y_{W_{V_{U=0}}}=1)", 9, "one level of nested"),
     ],
