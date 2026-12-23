@@ -4,7 +4,7 @@ from fractions import Fraction
 
 import pytest
 
-from ctfql import Assignment, Atom, Expression, Potential, Query
+from ctfql import Assignment, Atom, Expression, Nested, Query
 
 
 def sub(**assignments):
@@ -22,9 +22,12 @@ def sub(**assignments):
         (lambda: Atom("Y", ""), "non-empty symbol"),
         (lambda: Atom("Y", "y`"), "without backticks"),
         (lambda: Atom("Y", 1, (Assignment("X", 0), Assignment("X", 1))), "more than once"),
-        (lambda: Assignment("M", Potential("W", sub(X=1))), "potential of M"),
-        (lambda: Potential("M", ()), "non-empty subscript"),
-        (lambda: Potential("M", (Assignment("W", Potential("W", sub(X=1))),)), "one level"),
+        (lambda: Assignment("M", Nested("M", sub(X=1))), "non-negative integer"),
+        (lambda: Nested("M", ()), "non-empty subscript"),
+        (lambda: Nested("M", (Nested("W", sub(X=1)),)), "one level"),
+        (lambda: Nested("M", ("X=1",)), "tuple of Assignment"),
+        (lambda: Atom("Y", 1, (Assignment("M", 0), Nested("M", sub(X=1)))), "more than once"),
+        (lambda: Atom("Y", 1, ("X=1",)), "tuple of Assignment or Nested"),
         (lambda: Query(()), "at least one atom"),
         (lambda: Query((Atom("Y", 1),), (Atom("X", 0), Atom("X", 1))), "more than once"),
         (
@@ -85,6 +88,14 @@ def test_terms_may_have_different_and_counterfactual_evidence():
     b = Query((Atom("Y", 1),), (Atom("X", 0),))
     c = Query((Atom("Y", 1, sub(X=1)),), (Atom("Y", 0, sub(X=0)), Atom("X", 0)))
     assert len(Expression(((1, a), (-1, b), (1, c))).terms) == 3
+
+
+def test_nested_interventions_sort_with_assignments():
+    a = Atom("Y", 1, (Assignment("X", 0), Nested("M", (Assignment("Z", 1), Assignment("X", 1)))))
+    assert a.subscript == (Nested("M", sub(X=1, Z=1)), Assignment("X", 0))
+    # The same variable as an assignment in one atom and nested in another still sorts.
+    q = Query((Atom("Y", 1, (Nested("M", sub(X=1)),)), Atom("Y", 1, sub(M=0))))
+    assert q.atoms == (Atom("Y", 1, sub(M=0)), Atom("Y", 1, (Nested("M", sub(X=1)),)))
 
 
 def test_symbolic_values():

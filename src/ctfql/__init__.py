@@ -13,19 +13,20 @@ The syntax tree (`ctfql.ast`) holds only strings, integers, fractions and tuples
 convert it into its own objects with a small adapter.
 """
 
-from .ast import Assignment, Atom, Expression, Node, Potential, Query, Value
+from .ast import Assignment, Atom, Expression, Intervention, Nested, Node, Query, Value
 from .errors import QuerySyntaxError
 from .formatter import format
 from .parser import parse, parse_expression, parse_query
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
 __all__ = [
     "Assignment",
     "Atom",
     "Expression",
     "Node",
-    "Potential",
+    "Intervention",
+    "Nested",
     "Query",
     "QuerySyntaxError",
     "Value",

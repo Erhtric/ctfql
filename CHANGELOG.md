@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.1 (2026-12-23)
+
+**Breaking:** nested interventions have their own node.
+
+- **Added:** `Nested(variable, subscript)` for `M_{X=0}` in `Y_{M_{X=0}}`, and `ctfql.Intervention`
+  (`Assignment | Nested`), the type of a subscript entry.
+- **Removed:** `Potential`. `Assignment("M", Potential("M", sub))` is now `Nested("M", sub)`, so the
+  variable is stored once and `Assignment.value` is always a plain `Value`.
+
 ## 0.3.0 (2026-12-23)
 
 **Breaking:** nodes are canonical, weights are exact, and the language no longer restricts evidence.

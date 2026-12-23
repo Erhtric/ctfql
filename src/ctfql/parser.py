@@ -24,7 +24,7 @@ import re
 from dataclasses import dataclass
 from fractions import Fraction
 
-from .ast import Assignment, Atom, Expression, Node, Potential, Query, Value
+from .ast import Assignment, Atom, Expression, Intervention, Nested, Node, Query, Value
 from .errors import QuerySyntaxError
 
 __all__ = ["parse", "parse_query", "parse_expression"]
@@ -214,11 +214,11 @@ class _Parser:
         self.expect_op("=")
         return Atom(variable, self.expect_value(), subscript)
 
-    def subscript(self, nested_error: str | None) -> tuple[Assignment, ...]:
+    def subscript(self, nested_error: str | None) -> tuple[Intervention, ...]:
         """Parse `_{...}`. Nesting is allowed when `nested_error` is None, else it is the error."""
         self.expect_op("_")
         self.expect_op("{")
-        assignments: list[Assignment] = []
+        assignments: list[Intervention] = []
         while True:
             name_token = self.current
             name = self.expect_name()
@@ -230,7 +230,7 @@ class _Parser:
                 inner = self.subscript(
                     nested_error="Only one level of nested interventions is supported"
                 )
-                assignments.append(Assignment(name, Potential(name, inner)))
+                assignments.append(Nested(name, inner))
             else:
                 self.expect_op("=")
                 assignments.append(Assignment(name, self.expect_value()))

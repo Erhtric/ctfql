@@ -21,9 +21,9 @@ By design the library has no dependencies. It runs on Python 3.10 or later. The 
 ## Install
 
 ```bash
-pip install "ctfql @ git+https://github.com/Erhtric/ctfql@v0.3.0"
+pip install "ctfql @ git+https://github.com/Erhtric/ctfql@v0.3.1"
 # or, with uv
-uv add "ctfql @ git+https://github.com/Erhtric/ctfql" --tag v0.3.0
+uv add "ctfql @ git+https://github.com/Erhtric/ctfql" --tag v0.3.1
 ```
 
 ## The language
@@ -80,13 +80,13 @@ QuerySyntaxError: Expected ')', found end of input (at position 17)
 
 ## The syntax tree
 
-All nodes are frozen, hashable dataclasses in `ctfql.ast`, and they validate themselves when constructed. `Value` is `int | str`: an integer value or a symbol.
+All nodes are frozen, hashable dataclasses in `ctfql.ast`, and they validate themselves when constructed. `Value` is `int | str`: an integer value or a symbol. `Intervention` is `Assignment | Nested`: a subscript entry either sets a variable to a value, or sets it to the value it would take under another (flat) intervention.
 
 | Node | Fields | Example |
 |---|---|---|
-| `Assignment` | `variable: str`, `value: Value \| Potential` | `X=1`, `X=x`, or `M=M_{X=1}` |
-| `Potential` | `variable: str`, `subscript: tuple[Assignment, ...]` | `M_{X=1}` used as a value |
-| `Atom` | `variable: str`, `value: Value`, `subscript: tuple[Assignment, ...]` | `Y_{X=1}=1` |
+| `Assignment` | `variable: str`, `value: Value` | `X=1`, `X=x` |
+| `Nested` | `variable: str`, `subscript: tuple[Assignment, ...]` | `M_{X=1}` in `Y_{M_{X=1}}` |
+| `Atom` | `variable: str`, `value: Value`, `subscript: tuple[Intervention, ...]` | `Y_{X=1}=1` |
 | `Query` | `atoms: tuple[Atom, ...]`, `evidence: tuple[Atom, ...]` | `P(Y_{X=1}=1 \| X=0)` |
 | `Expression` | `terms: tuple[tuple[Fraction, Query], ...]` | `P(…) - 0.5 * P(…)` |
 
@@ -116,7 +116,7 @@ def atom(a):
 
 def interventions(subscript):
     return {
-        a.variable: interventions(a.value.subscript) if isinstance(a.value, ctfql.Potential) else a.value
+        a.variable: interventions(a.subscript) if isinstance(a, ctfql.Nested) else a.value
         for a in subscript
     }
 ```

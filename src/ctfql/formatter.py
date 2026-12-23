@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from fractions import Fraction
 
-from .ast import Assignment, Atom, Expression, Node, Potential, Query, Value
+from .ast import Atom, Expression, Intervention, Nested, Node, Query, Value
 
 __all__ = ["format"]
 
@@ -55,15 +55,15 @@ def _atom(atom: Atom) -> str:
     return f"{_target(atom.variable, atom.subscript)}={_value(atom.value)}"
 
 
-def _target(variable: str, subscript: tuple[Assignment, ...]) -> str:
+def _target(variable: str, subscript: tuple[Intervention, ...]) -> str:
     if not subscript:
         return _name(variable)
     return f"{_name(variable)}_{{{', '.join(_assignment(a) for a in subscript)}}}"
 
 
-def _assignment(assignment: Assignment) -> str:
-    if isinstance(assignment.value, Potential):
-        return _target(assignment.value.variable, assignment.value.subscript)
+def _assignment(assignment: Intervention) -> str:
+    if isinstance(assignment, Nested):
+        return _target(assignment.variable, assignment.subscript)
     return f"{_name(assignment.variable)}={_value(assignment.value)}"
 
 

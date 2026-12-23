@@ -9,7 +9,7 @@ from ctfql import (
     Assignment,
     Atom,
     Expression,
-    Potential,
+    Nested,
     Query,
     QuerySyntaxError,
     format,
@@ -42,7 +42,7 @@ Y0 = Query((Atom("Y", 1, sub(X=0)),))
         ("P(Y_{X=1, Z=2}=3)", Query((Atom("Y", 3, sub(X=1, Z=2)),))),
         (
             "P(Y_{X=0, M_{X=1}}=1)",
-            Query((Atom("Y", 1, (Assignment("X", 0), Assignment("M", Potential("M", sub(X=1))))),)),
+            Query((Atom("Y", 1, (Assignment("X", 0), Nested("M", sub(X=1)))),)),
         ),
         ("P(`my_var`_{X1=1}=0)", Query((Atom("my_var", 0, sub(X1=1)),))),
         ("P(Y_{X=0}=0, Y_{X=1}=1)", PNS),
@@ -114,7 +114,7 @@ def test_parse_returns_most_specific_type():
     [
         PNS,
         Query((Atom("Y", 1, sub(X=1)),), (Atom("X", 0), Atom("Y", 0))),
-        Query((Atom("Y", 1, (Assignment("X", 0), Assignment("M", Potential("M", sub(X=1))))),)),
+        Query((Atom("Y", 1, (Assignment("X", 0), Nested("M", sub(X=1)))),)),
         Query((Atom("my_var", 2, sub(X=1)),), (Atom("other var", 1),)),
         Expression(((1.0, PNS), (-0.25, Y1))),
         Expression(((-1.0, PNS),)),
@@ -143,9 +143,7 @@ def test_format_matches_notation():
     assert format(Expression(((Fraction(1, 3), Y1),))) == "1/3 * P(Y_{X=1}=1)"
     assert format(parse("P(Y_{X=x}=y' | X=x')")) == "P(Y_{X=x}=y' | X=x')"
     assert format(Query((Atom("Y", "1"),))) == "P(Y=`1`)"
-    assert format(Query((Atom("Y", 1, (Assignment("M", Potential("M", sub(X=1))),)),))) == (
-        "P(Y_{M_{X=1}}=1)"
-    )
+    assert format(Query((Atom("Y", 1, (Nested("M", sub(X=1)),)),))) == ("P(Y_{M_{X=1}}=1)")
 
 
 def test_format_writes_empty_expression_as_zero_and_rejects_other_objects():

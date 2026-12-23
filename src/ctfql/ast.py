@@ -5,14 +5,16 @@ makes them hashable and free of any library's object model. An adapter in each c
 library converts them into its own objects.
 
     Y_{X=0, M_{X=1}}=1      Atom("Y", 1, (
-                                Assignment("M", Potential("M", (Assignment("X", 1),))),
+                                Nested("M", (Assignment("X", 1),)),
                                 Assignment("X", 0),
                             ))
     P(Y=1 | X=0)            Query((Atom("Y", 1),), evidence=(Atom("X", 0),))
     P(Y_{X=x}=y)            Query((Atom("Y", "y", (Assignment("X", "x"),)),))
     P(..) - 1/2 * P(..)     Expression(((Fraction(1), q1), (Fraction(-1, 2), q2)))
 
-A value is either a non-negative integer or a symbol (a string such as "x" or "x'").
+A value is either a non-negative integer or a symbol (a string such as "x" or "x'"). A subscript
+holds interventions: an `Assignment` sets a variable to a value, a `Nested` sets it to the
+value it would take under another intervention.
 
 Nodes are canonical: subscripts, the atoms of a query and its evidence are sorted, so two
 nodes that differ only in the order of these parts are equal. An expression keeps its terms in
@@ -28,7 +30,16 @@ from dataclasses import dataclass
 from fractions import Fraction
 from numbers import Rational
 
-__all__ = ["Assignment", "Potential", "Atom", "Query", "Expression", "Node", "Value"]
+__all__ = [
+    "Assignment",
+    "Nested",
+    "Intervention",
+    "Atom",
+    "Query",
+    "Expression",
+    "Node",
+    "Value",
+]
 
 Value = int | str
 """The value of a variable: a non-negative integer, or a symbol such as "x" or "x'"."""
@@ -51,49 +62,64 @@ def _check_value(value: object, what: str) -> None:
     )
 
 
-def _check_subscript(subscript: tuple[Assignment, ...], what: str) -> None:
-    if not isinstance(subscript, tuple) or not all(isinstance(a, Assignment) for a in subscript):
-        raise ValueError(f"{what} must be a tuple of Assignment")
+def _check_subscript(subscript: tuple[Intervention, ...], what: str, nested: bool) -> None:
+    """Check a subscript; `nested` says whether it may hold `Nested` interventions."""
+    if not isinstance(subscript, tuple) or not all(
+        isinstance(a, (Assignment, Nested)) for a in subscript
+    ):
+        kinds = "Assignment or Nested" if nested else "Assignment"
+        raise ValueError(f"{what} must be a tuple of {kinds}")
+    if not nested and any(isinstance(a, Nested) for a in subscript):
+        raise ValueError("Only one level of nested interventions is supported")
     names = [a.variable for a in subscript]
     duplicates = sorted({n for n in names if names.count(n) > 1})
     if duplicates:
         raise ValueError(f"{what} intervenes on {duplicates} more than once")
 
 
-def _is_flat(subscript: tuple[Assignment, ...]) -> bool:
-    return all(not isinstance(a.value, Potential) for a in subscript)
+# Sort keys. Integers come before symbols, and assignments before nested interventions, so that
+# keys of different kinds never compare an int with a str.
 
 
-# Sort keys. Integers come before symbols, and plain values before potentials, so that keys of
-# different kinds never compare an int with a str.
+def _value_key(value: Value) -> tuple:
+    return (1, 0, value) if isinstance(value, str) else (0, value, "")
 
 
-def _value_key(value: Value | Potential) -> tuple:
-    if isinstance(value, Potential):
-        return (2, 0, "", _subscript_key(value.subscript))
-    if isinstance(value, str):
-        return (1, 0, value, ())
-    return (0, value, "", ())
-
-
-def _subscript_key(subscript: tuple[Assignment, ...]) -> tuple:
-    return tuple((a.variable, _value_key(a.value)) for a in subscript)
+def _subscript_key(subscript: tuple[Intervention, ...]) -> tuple:
+    return tuple(
+        (a.variable, 1, (0, 0, ""), _subscript_key(a.subscript))
+        if isinstance(a, Nested)
+        else (a.variable, 0, _value_key(a.value), ())
+        for a in subscript
+    )
 
 
 def _atom_key(atom: Atom) -> tuple:
     return (atom.variable, _subscript_key(atom.subscript), _value_key(atom.value))
 
 
-def _sorted_subscript(subscript: tuple[Assignment, ...]) -> tuple[Assignment, ...]:
+def _sorted_subscript(subscript: tuple[Intervention, ...]) -> tuple[Intervention, ...]:
     # Variables in a subscript are unique, so the name alone fixes the order.
     return tuple(sorted(subscript, key=lambda a: a.variable))
 
 
 @dataclass(frozen=True, slots=True)
-class Potential:
-    """A counterfactual variable used as an intervention value, e.g. `M_{X=1}` in `Y_{M_{X=1}}`.
+class Assignment:
+    """An intervention that sets a variable to a value: `X=1` or `X=x`."""
 
-    Its subscript must be flat (no further nesting).
+    variable: str
+    value: Value
+
+    def __post_init__(self) -> None:
+        _check_name(self.variable, "Variable name")
+        _check_value(self.value, f"Intervention value of {self.variable}")
+
+
+@dataclass(frozen=True, slots=True)
+class Nested:
+    """A nested intervention: `M_{X=0}` in `Y_{M_{X=0}}` sets M to the value it takes under X=0.
+
+    Its subscript must be non-empty and hold only `Assignment`s (one level of nesting).
     """
 
     variable: str
@@ -101,31 +127,14 @@ class Potential:
 
     def __post_init__(self) -> None:
         _check_name(self.variable, "Variable name")
-        _check_subscript(self.subscript, f"Subscript of {self.variable}")
+        _check_subscript(self.subscript, f"Subscript of {self.variable}", nested=False)
         if not self.subscript:
-            raise ValueError(f"Nested variable {self.variable} needs a non-empty subscript")
-        if not _is_flat(self.subscript):
-            raise ValueError("Only one level of nested interventions is supported")
+            raise ValueError(f"Nested intervention on {self.variable} needs a non-empty subscript")
         object.__setattr__(self, "subscript", _sorted_subscript(self.subscript))
 
 
-@dataclass(frozen=True, slots=True)
-class Assignment:
-    """One entry of a subscript: `X=1`, `X=x`, or `M=M_{X=1}` for a nested intervention."""
-
-    variable: str
-    value: Value | Potential
-
-    def __post_init__(self) -> None:
-        _check_name(self.variable, "Variable name")
-        if isinstance(self.value, Potential):
-            if self.value.variable != self.variable:
-                raise ValueError(
-                    f"A nested intervention on {self.variable} must use a potential of "
-                    f"{self.variable}, got {self.value.variable}"
-                )
-        else:
-            _check_value(self.value, f"Intervention value of {self.variable}")
+Intervention = Assignment | Nested
+"""One entry of a subscript."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,12 +143,12 @@ class Atom:
 
     variable: str
     value: Value
-    subscript: tuple[Assignment, ...] = ()
+    subscript: tuple[Intervention, ...] = ()
 
     def __post_init__(self) -> None:
         _check_name(self.variable, "Variable name")
         _check_value(self.value, f"Value of {self.variable}")
-        _check_subscript(self.subscript, f"Subscript of {self.variable}")
+        _check_subscript(self.subscript, f"Subscript of {self.variable}", nested=True)
         object.__setattr__(self, "subscript", _sorted_subscript(self.subscript))
 
 
@@ -161,7 +170,7 @@ class Query:
             isinstance(a, Atom) for a in self.atoms + self.evidence
         ):
             raise ValueError("Query atoms and evidence must be tuples of Atom")
-        seen: set[tuple[str, tuple[Assignment, ...]]] = set()
+        seen: set[tuple[str, tuple[Intervention, ...]]] = set()
         repeated: set[str] = set()
         for e in self.evidence:
             target = (e.variable, e.subscript)  # subscripts are already sorted
