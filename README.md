@@ -2,7 +2,7 @@
 
 `ctfql` lets you write causal and counterfactual queries as combinations of potential outcomes. For the potential-outcomes framework see [Rubin (1974)](https://doi.org/10.1037/h0037350). For the hierarchy of observational, interventional and counterfactual queries see [Shpitser and Pearl (2008)](https://jmlr.org/papers/v9/shpitser08a.html) and [Bareinboim et al. (2022)](https://doi.org/10.1145/3501714.3501743).
 
-The package pipeline is pretty straightforward: a parser generates a small, neutral syntax tree.
+The package pipeline is pretty straightforward: a parser generates a small, neutral syntax tree. It is important to understand that the library deals only with the syntax (or structure) of a query involving random variables or potential outcomes. As such the actual semantics, e.g., whether the variable ranges over a binary domain or it is well defined withing a causal model it is responsibility of the downstream library.
 
 An example:
 ```python
