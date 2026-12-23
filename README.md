@@ -1,7 +1,10 @@
 # ctfql: a counterfactual query language
 
-`ctfql` lets you write counterfactual queries the way they appear in papers. It parses them into a small, neutral syntax tree and writes them back:
+`ctfql` lets you write causal and counterfactual queries as combinations of potential outcomes. For the potential-outcomes framework see [Rubin (1974)](https://doi.org/10.1037/h0037350). For the hierarchy of observational, interventional and counterfactual queries see [Shpitser and Pearl (2008)](https://jmlr.org/papers/v9/shpitser08a.html) and [Bareinboim et al. (2022)](https://doi.org/10.1145/3501714.3501743).
 
+The package pipeline is pretty straightforward: a parser generates a small, neutral syntax tree.
+
+An example:
 ```python
 >>> import ctfql
 >>> q = ctfql.parse("P(Y_{X=1}=1, Y_{X=0}=0)")      # probability of necessity and sufficiency
@@ -11,7 +14,9 @@ Atom(variable='Y', value=0, subscript=(Assignment(variable='X', value=0),))
 'P(Y_{X=1}=1, Y_{X=0}=0)'
 ```
 
-It has no dependencies and runs on Python 3.10 or later. The syntax tree holds only strings, numbers and tuples, so any causal-inference library can use it through a small adapter.
+## Dependencies
+
+By design the library do not require any dependency. It runs on Python 3.10 or later. The syntax tree holds only strings, numbers and tuples, so any causal-inference library can use it through a small adapter; that is we assume that the final downstream task is properly translated by a custom adapter for which this library does not account for.
 
 ## Install
 
@@ -106,8 +111,9 @@ def interventions(subscript):
     }
 ```
 
-Used by:
-- [conservative-pid](https://github.com/Erhtric/copid), which bounds counterfactual queries by linear programming (`cpid/dsl.py`).
+## Idea and misc
+The idea came from the need to write causal queries, in particular within Pearl's structural causal model framework ([Pearl, 2009](https://doi.org/10.1017/CBO9780511803161)). For now, it supports the following academic project, developed as part of a PhD program:
+- [conservative-pid](https://github.com/Erhtric/copid), which bounds counterfactual queries by linear programming (`cpid/dsl.py`) under (minimal) assumptions which we argue they are implied by the queries themselves.
 
 ## Development
 
