@@ -21,9 +21,9 @@ By design the library has no dependencies. It runs on Python 3.10 or later. The 
 ## Install
 
 ```bash
-pip install "ctfql @ git+https://github.com/Erhtric/ctfql@v0.3.1"
+pip install "ctfql @ git+https://github.com/Erhtric/ctfql@v0.4.0"
 # or, with uv
-uv add "ctfql @ git+https://github.com/Erhtric/ctfql" --tag v0.3.1
+uv add "ctfql @ git+https://github.com/Erhtric/ctfql" --tag v0.4.0
 ```
 
 ## The language
@@ -34,6 +34,7 @@ uv add "ctfql @ git+https://github.com/Erhtric/ctfql" --tag v0.3.1
 | `P(Y_{X=1}=1, Y_{X=0}=0)` | joint counterfactual (PNS) | `Query` |
 | `P(Y_{X=1}=1 \| X=0, Y=0)` | conditional; evidence after `\|` | `Query` |
 | `P(Y_{X=1}=1 \| Y_{X=0}=0)` | counterfactual evidence | `Query` |
+| `P(Y=1 \| do(X=1))` | interventional; same as `P(Y_{X=1}=1)` | `Query` |
 | `P(Y_{X=x}=y \| X=x')` | symbolic values | `Query` |
 | `P(Y_{X=1}=1) - P(Y_{X=0}=1)` | linear combination (ACE) | `Expression` |
 | `P(Y=1 \| X=1) - P(Y=1 \| X=0)` | terms may have different evidence | `Expression` |
@@ -50,6 +51,7 @@ Conventions:
 - **Values** are non-negative integers or symbols. A variable with *d* values takes the values 0, …, *d*−1. A symbol is written like a name and may end in primes (`x`, `x'`, `y0''`); other symbols go in backticks. What a symbol stands for is up to the consuming library.
 - **Weights** are exact fractions. They can be integers, decimals, use an exponent (`1e-3`) or be a ratio (`1/3`). Repeated queries in an expression have their weights added, and terms that cancel are dropped; if every term cancels the result is the empty expression, written `0`.
 - **Evidence** can be factual (`X=0`) or counterfactual (`Y_{X=0}=0`), and each term of an expression has its own. Restrictions such as a shared denominator belong to the consuming library.
+- **`do(...)`** is shorthand for subscripts. It may appear anywhere after `|` and applies to every atom of the query, evidence included: `P(Y=1 | do(X=1), Z=0)` is `P(Y_{X=1}=1 | Z_{X=1}=0)`, not `P(Y_{X=1}=1 | Z=0)`. The tree holds only the subscripts, so both spellings are equal and `format` writes the subscript form. It accepts plain assignments only and cannot be combined with atoms that already have a subscript. A variable can still be named `do`.
 - **Order** does not matter: subscripts, the atoms of a query and its evidence are sorted, so `P(Y=1, X=0)` and `P(X=0, Y=1)` are the same query. An expression keeps its terms in order of first appearance, but equality ignores that order.
 - **Nesting** is one level deep (`Y_{M_{X=0}}`, not `Y_{M_{W_{X=0}}}`).
 
@@ -59,7 +61,9 @@ Conventions:
 expression     := "0" | ["+" | "-"] term (("+" | "-") term)*
 term           := [weight ["*"]] query
 weight         := NUMBER ["/" NUMBER]
-query          := "P" "(" atom ("," atom)* ["|" atom ("," atom)*] ")"
+query          := "P" "(" atom ("," atom)* ["|" condition ("," condition)*] ")"
+condition      := atom | do
+do             := "do" "(" NAME "=" value ("," NAME "=" value)* ")"
 atom           := NAME [subscript] "=" value
 subscript      := "_" "{" intervention ("," intervention)* "}"
 intervention   := NAME "=" value | NAME flat_subscript

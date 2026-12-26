@@ -5,7 +5,9 @@ Grammar (whitespace is ignored)::
     expression     := "0" | ["+" | "-"] term (("+" | "-") term)*
     term           := [weight ["*"]] query
     weight         := NUMBER ["/" NUMBER]
-    query          := "P" "(" atom ("," atom)* ["|" atom ("," atom)*] ")"
+    query          := "P" "(" atom ("," atom)* ["|" condition ("," condition)*] ")"
+    condition      := atom | do
+    do             := "do" "(" NAME "=" value ("," NAME "=" value)* ")"
     atom           := NAME [subscript] "=" value
     subscript      := "_" "{" intervention ("," intervention)* "}"
     intervention   := NAME "=" value | NAME flat_subscript    (the second form is nested)
@@ -16,6 +18,10 @@ NAME is a letter followed by letters and digits, or any text without backticks w
 backticks (`my_var`). "_" starts a subscript, so it cannot be part of a bare name. A SYMBOL is
 written like a NAME but may end in primes (x, x', y0''). INT is a non-negative integer; NUMBER
 (a weight) may also be a decimal or use an exponent. "0" alone is the empty expression.
+
+do(...) is shorthand: its assignments become the subscript of every atom of the query, evidence
+included, so P(Y=1 | do(X=1), Z=0) is P(Y_{X=1}=1 | Z_{X=1}=0). A bare "do" is a keyword only when
+"(" follows it.
 """
 
 from __future__ import annotations
@@ -105,6 +111,16 @@ class _Parser:
     def at_op(self, *values: str) -> bool:
         return self.current.kind == "OP" and self.current.value in values
 
+    def at_do(self) -> bool:
+        token, following = self.current, self.peek()
+        return (
+            token.kind == "NAME"
+            and token.value == "do"
+            and not token.quoted
+            and following.kind == "OP"
+            and following.value == "("
+        )
+
     def advance(self) -> _Token:
         token = self.current
         self.index += 1
@@ -188,27 +204,53 @@ class _Parser:
             raise self.error(f"Expected a query 'P(...)', found {self.describe(token)}")
         self.advance()
         self.expect_op("(")
+        starts = [self.current]  # the first token of every atom, then of every evidence atom
         atoms = [self.atom()]
         while self.at_op(","):
             self.advance()
+            starts.append(self.current)
             atoms.append(self.atom())
         evidence: list[Atom] = []
+        done: list[Intervention] = []  # the assignments of every do(...)
         if self.at_op("|"):
             self.advance()
             while True:
-                start = self.current
-                atom = self.atom()
-                target = (atom.variable, atom.subscript)
-                if any((e.variable, e.subscript) == target for e in evidence):
-                    raise self.error(f"Evidence on {atom.variable!r} given twice", start)
-                evidence.append(atom)
+                if self.at_do():
+                    self.do(done)
+                else:
+                    start = self.current
+                    atom = self.atom()
+                    target = (atom.variable, atom.subscript)
+                    if any((e.variable, e.subscript) == target for e in evidence):
+                        raise self.error(f"Evidence on {atom.variable!r} given twice", start)
+                    starts.append(start)
+                    evidence.append(atom)
                 if not self.at_op(","):
                     break
                 self.advance()
         self.expect_op(")")
+        if done:
+            for atom, start in zip(atoms + evidence, starts, strict=True):
+                if atom.subscript:
+                    raise self.error(
+                        "do(...) cannot be combined with subscripts: "
+                        "write the interventions as subscripts, e.g. Y_{X=1}",
+                        start,
+                    )
+            atoms = [Atom(a.variable, a.value, tuple(done)) for a in atoms]
+            evidence = [Atom(e.variable, e.value, tuple(done)) for e in evidence]
         return Query(tuple(atoms), tuple(evidence))
 
+    def do(self, assignments: list[Intervention]) -> None:
+        """Parse `do(...)` and append its assignments to `assignments`."""
+        self.advance()
+        self.expect_op("(")
+        self.interventions(assignments, "do(...) only accepts assignments such as X=1")
+        self.expect_op(")")
+
     def atom(self) -> Atom:
+        if self.at_do():
+            raise self.error("do(...) is only allowed after '|'")
         variable = self.expect_name()
         subscript = self.subscript(nested_error=None) if self.at_op("_") else ()
         self.expect_op("=")
@@ -219,6 +261,12 @@ class _Parser:
         self.expect_op("_")
         self.expect_op("{")
         assignments: list[Intervention] = []
+        self.interventions(assignments, nested_error)
+        self.expect_op("}")
+        return tuple(assignments)
+
+    def interventions(self, assignments: list[Intervention], nested_error: str | None) -> None:
+        """Parse a comma-separated list of interventions and append them to `assignments`."""
         while True:
             name_token = self.current
             name = self.expect_name()
@@ -237,8 +285,6 @@ class _Parser:
             if not self.at_op(","):
                 break
             self.advance()
-        self.expect_op("}")
-        return tuple(assignments)
 
 
 # ---------------------------------------------------------------------------

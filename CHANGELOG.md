@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0 (2026-12-26)
+
+- **Added:** the `do` operator, `P(Y=1 | do(X=1), Z=0)`. It is shorthand that the parser rewrites into
+  subscripts on every atom, evidence included (`P(Y_{X=1}=1 | Z_{X=1}=0)`), so the syntax tree is
+  unchanged and adapters need no update. It cannot be combined with atoms that have a subscript.
+
 ## 0.3.1 (2026-12-23)
 
 **Breaking:** nested interventions have their own node.

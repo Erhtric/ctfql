@@ -61,6 +61,21 @@ Y0 = Query((Atom("Y", 1, sub(X=0)),))
             Query((Atom("Y", 1, sub(X=1)),), (Atom("Y", 0), Atom("Y", 0, sub(X=0)))),
         ),
         ("P(P_{X=1}=1)", Query((Atom("P", 1, sub(X=1)),))),
+        ("P(Y=1 | do(X=1))", Y1),
+        # do applies to the evidence too.
+        ("P(Y=1 | do(X=1), Z=0)", Query((Atom("Y", 1, sub(X=1)),), (Atom("Z", 0, sub(X=1)),))),
+        ("P(Y=1 | Z=0, do(X=1))", Query((Atom("Y", 1, sub(X=1)),), (Atom("Z", 0, sub(X=1)),))),
+        (
+            "P(Y=1, W=0 | do(X=1, Z=x))",
+            Query((Atom("Y", 1, sub(X=1, Z="x")), Atom("W", 0, sub(X=1, Z="x")))),
+        ),
+        ("P(Y=1 | do(X=1), do(Z=0))", Query((Atom("Y", 1, sub(X=1, Z=0)),))),
+        ("P(Y=y | do(X=x'))", Query((Atom("Y", "y", sub(X="x'")),))),
+        ("P(X=1 | do(X=1))", Query((Atom("X", 1, sub(X=1)),))),
+        # do is a keyword only before "(".
+        ("P(do=1 | `do`_{X=1}=0)", Query((Atom("do", 1),), (Atom("do", 0, sub(X=1)),))),
+        ("P(Y=do | do(do=0))", Query((Atom("Y", "do", sub(do=0)),))),
+        ("P(Y_{do=1}=1)", Query((Atom("Y", 1, sub(do=1)),))),
     ],
 )
 def test_parse_query(text, expected):
@@ -94,6 +109,13 @@ def test_parse_query(text, expected):
 )
 def test_parse_expression(text, expected):
     assert parse_expression(text).terms == expected
+
+
+def test_do_is_shorthand_for_subscripts():
+    assert parse("P(Y=1 | do(X=1)) - P(Y_{X=1}=1)") == Expression(())
+    ace = parse("P(Y=1 | do(X=1)) - P(Y=1 | do(X=0))")
+    assert ace == parse("P(Y_{X=1}=1) - P(Y_{X=0}=1)")
+    assert format(parse("P(Y=1 | do(X=1), Z=0)")) == "P(Y_{X=1}=1 | Z_{X=1}=0)"
 
 
 def test_parse_returns_most_specific_type():
@@ -178,6 +200,15 @@ def test_format_writes_empty_expression_as_zero_and_rejects_other_objects():
         ("", 0, "Expected a query"),
         ("Y_{X=1} >= Y_{X=0}", 8, "Unexpected character"),
         ("P(Y_{W_{V_{U=0}}}=1)", 9, "one level of nested"),
+        ("P(Y_{X=1}=1 | do(Z=0))", 2, "cannot be combined with subscripts"),
+        ("P(Y=1 | do(X=1), Z_{X=1}=0)", 17, "cannot be combined with subscripts"),
+        ("P(Y=1 | do(X=1, X=0))", 16, "given twice"),
+        ("P(Y=1 | do(X=1), do(X=0))", 20, "given twice"),
+        ("P(Y=1 | Z=0, do(X=1), Z=1)", 22, "given twice"),
+        ("P(Y=1 | do(M_{X=0}))", 12, "only accepts assignments"),
+        ("P(Y=1 | do())", 11, "variable name"),
+        ("P(Y=1 | do(X=1)", 15, "Expected ')'"),
+        ("P(do(X=1))", 2, "only allowed after '|'"),
     ],
 )
 def test_syntax_errors(text, position, message):
