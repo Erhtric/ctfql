@@ -14,6 +14,8 @@ from .ast import (
     And,
     Assignment,
     Atom,
+    Category,
+    Comparison,
     Expression,
     Factor,
     Formula,
@@ -22,6 +24,7 @@ from .ast import (
     Node,
     Not,
     Or,
+    PotentialOutcome,
     Product,
     Query,
     Ratio,
@@ -51,7 +54,7 @@ def format(node: Node) -> str:
     raise TypeError(f"Cannot format object of type {type(node).__name__}")
 
 
-def tree(node: Factor | Formula | Intervention) -> str:
+def tree(node: Factor | Formula | PotentialOutcome | Intervention) -> str:
     """Draw the syntax tree of any node, one node per line.
 
         >>> from ctfql import parse, tree
@@ -104,6 +107,15 @@ def _describe(node: object) -> _Branch:
     if isinstance(node, Atom):
         label = f"Atom {_name(node.variable)}={_value(node.value)}"
         return (label, [_describe(i) for i in node.subscript])
+    if isinstance(node, Comparison):
+        if isinstance(node.right, PotentialOutcome):
+            sides = [_describe(node.left), _describe(node.right)]
+            return (f"Comparison {node.operator}", sides)
+        label = f"Comparison {_name(node.left.variable)}{node.operator}{_value(node.right)}"
+        return (label, [_describe(i) for i in node.left.interventions])
+    if isinstance(node, PotentialOutcome):
+        label = f"PotentialOutcome {_name(node.variable)}"
+        return (label, [_describe(i) for i in node.interventions])
     if isinstance(node, Nested):
         return (f"Nested {_name(node.variable)}", [_describe(i) for i in node.subscript])
     if isinstance(node, Assignment):
@@ -184,11 +196,19 @@ def _ends_with_sum(term: Factor) -> bool:
 
 def _query(query: Query) -> str:
     symbol = "P" if query.source is None else f"P_{{{_name(query.source)}}}"
-    gamma = ", ".join(_formula(f) for f in query.atoms)
+    gamma = ", ".join(_entry(f) for f in query.atoms)
     if not query.evidence:
         return f"{symbol}({gamma})"
-    delta = ", ".join(_formula(f) for f in query.evidence)
+    delta = ", ".join(_entry(f) for f in query.evidence)
     return f"{symbol}({gamma} | {delta})"
+
+
+def _entry(entry: Formula | PotentialOutcome) -> str:
+    if not isinstance(entry, PotentialOutcome):
+        return _formula(entry)
+    if entry.variable == "not" and not entry.interventions:
+        return "`not`"  # without "=" or a subscript after it, the bare word is the operator
+    return _target(entry.variable, entry.interventions)
 
 
 # How tightly each operator binds; a formula needs parentheses inside a tighter one.
@@ -198,6 +218,8 @@ _OR, _AND, _NOT = 1, 2, 3
 def _formula(formula: Formula, outer: int = 0) -> str:
     if isinstance(formula, Atom):
         return _atom(formula)
+    if isinstance(formula, Comparison):
+        return _comparison(formula)
     if isinstance(formula, Not):
         return f"not {_formula(formula.operand, _NOT)}"
     level, word = (_AND, " and ") if isinstance(formula, And) else (_OR, " or ")
@@ -207,6 +229,20 @@ def _formula(formula: Formula, outer: int = 0) -> str:
 
 def _atom(atom: Atom) -> str:
     return f"{_target(atom.variable, atom.subscript)}={_value(atom.value)}"
+
+
+def _comparison(comparison: Comparison) -> str:
+    left, operator, right = comparison.left, comparison.operator, comparison.right
+    if isinstance(right, PotentialOutcome):
+        return f"{_outcome(left)}{operator}{_outcome(right)}"
+    return f"{_target(left.variable, left.interventions)}{operator}{_value(right)}"
+
+
+def _outcome(outcome: PotentialOutcome) -> str:
+    # The empty subscript tells the variable Y_{} from the symbol Y.
+    return _target(outcome.variable, outcome.interventions) + (
+        "" if outcome.interventions else "_{}"
+    )
 
 
 def _target(variable: str, subscript: tuple[Intervention, ...]) -> str:
@@ -228,6 +264,8 @@ def _name(name: str) -> str:
 def _value(value: Value) -> str:
     if isinstance(value, int):
         return str(value)
+    if isinstance(value, Category):
+        return f'"{value.name}"'
     return value if _BARE_SYMBOL.fullmatch(value) else f"`{value}`"
 
 

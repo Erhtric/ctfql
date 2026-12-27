@@ -11,6 +11,9 @@ A **structural causal model** (SCM) has background variables *U* with a probabil
 | `Y=1` | Y is 1 in the model as it is |
 | `Y_{X=1}=1` | Y is 1 after replacing the equation of X by the constant 1, for the same *u* |
 | `Y_{M_{X=0}}=1` | Y is 1 after setting M to the value it has when X is set to 0, for the same *u* |
+| `Y>=2` | the value of Y is at least 2, in the order the model gives to the values of Y |
+| `Y_{X=1} > Y_{X=0}` | Y is larger when X is set to 1 than when X is set to 0, for the same *u* |
+| `Y_{X=1} > Y_{}` | Y is larger when X is set to 1 than in the model as it is, for the same *u* |
 | `A or B`, `A and B`, `not A` | the usual logic, for the same *u* |
 
 Probabilities come from the distribution of *U*:
@@ -19,6 +22,7 @@ Probabilities come from the distribution of *U*:
 |---|---|
 | `P(A)` | the probability of the values *u* for which A is true |
 | `P(A \| B)` | `P(A, B) / P(B)`, undefined when `P(B)` is 0 |
+| `P(Y \| X)` | the function that gives `P(Y=y \| X=x)` for all values y and x in the model |
 | `P(A \| do(X=1), B)` | `P(A \| B)` in the model where X is set to 1, so B is observed after the intervention |
 | `P_{trial}(A)` | `P(A)` in the model or population called `trial` |
 | `sum_{M=m} ...` | the sum over all the values that M can take in the model |

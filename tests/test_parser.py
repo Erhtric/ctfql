@@ -335,7 +335,7 @@ def test_tree_accepts_parts_and_rejects_other_objects():
         ("P(Y=1)" + "/P(X=1)" * 101, 707, "nested more than"),
         ("sum_{M=m} " * 101 + "P(Y=1)", 1000, "nested more than"),
         ("", 0, "Expected a query"),
-        ("Y_{X=1} >= Y_{X=0}", 8, "Unexpected character"),
+        ("Y_{X=1} >= Y_{X=0}", 0, "Expected a query"),
         ("P(Y_{W_{V_{U=0}}}=1)", 9, "one level of nested"),
         ("P(Y_{X=1}=1 | do(Z=0))", 2, "cannot be combined with subscripts"),
         ("P(Y=1 | do(X=1), Z_{X=1}=0)", 17, "cannot be combined with subscripts"),

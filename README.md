@@ -1,21 +1,19 @@
 # ctfql: a counterfactual query language
 
-**ctfql is a small language for asking causal and counterfactual questions about discrete variables.** You write a question the way it appears in papers, and any library can read it.
+**ctfql is a small language for asking causal and counterfactual questions about discrete variables.** It deals with the syntax of potential outcomes, as population-level quantities or distributions. Individual level quantities need an SCM which belongs to a different semantical level.
 
 ```python
 >>> import ctfql
 >>> query = ctfql.parse("P(Y=1 | do(X=1))")
 ```
 
-ctfql writes and checks the question. It does not compute the answer: that takes a causal model, and [your library provides it](#getting-an-answer).
+ctfql deals only with some query's syntax but it does not compute the answer: that takes a causal model, and [your library provides it](#getting-an-answer).
 
 ## Install
 
 ```bash
-pip install "ctfql @ git+https://github.com/Erhtric/ctfql@v0.6.5"
+pip install "ctfql @ git+https://github.com/Erhtric/ctfql@v0.6.6"
 ```
-
-It needs Python 3.10 or later, and nothing else.
 
 ## What you can ask
 
@@ -29,16 +27,19 @@ Say X is a treatment (1 = treated, 0 = not) and Y is recovery (1 = recovered, 0 
 | How much does the treatment help on average? | `P(Y=1 \| do(X=1)) - P(Y=1 \| do(X=0))` |
 | Someone was not treated and did not recover. Would they have recovered with the treatment? | `P(Y_{X=1}=1 \| X=0, Y=0)` |
 | How many people recover only if treated? | `P(Y_{X=1}=1, Y_{X=0}=0)` |
+| How many people do better with the treatment than without? | `P(Y_{X=1} > Y_{X=0})` |
 
 There are three things to know:
 
 - **`|` means "given that we observe".** `P(Y=1 | X=1)` looks at the people who happened to be treated.
 - **`do(X=1)` means "if we made X equal to 1"** for everyone. The two differ when something else, such as age, affects both treatment and recovery.
-- **`Y_{X=1}` is the value Y would have if X were 1.** It lets one query talk about several situations at once, as in the last two rows. `P(Y=1 | do(X=1))` is short for `P(Y_{X=1}=1)`.
+- **`Y_{X=1}` is the value Y would have if X were 1.** It lets one query talk about several situations at once, as in the last three rows. `P(Y=1 | do(X=1))` is short for `P(Y_{X=1}=1)`.
 
 A comma means "and". You can also use `or`, `not` and parentheses: `P(Y=2 or Y=3 | not X=0)`.
 
-Variables can have any number of values, written `0`, `1`, `2` and so on. A name with an underscore needs backticks: `` P(`blood_pressure`=2) ``.
+Variables can have any number of values. Write them as numbers, `P(Y=2)`, or as words in double quotes, `P(Severity="low")`. Compare them with `=`, `!=`, `<`, `<=`, `>` and `>=`, as in `P(Y>=2)`. To compare with Y as it is, without any intervention, write `Y_{}`: `P(Y_{X=1} > Y_{})`.
+
+A word *without* quotes stands for a value you have not chosen yet: `P(Y=y)` is "the probability that Y takes some value y". Without any value, `P(Y | X)` is the whole distribution of Y for each value of X. A name with an underscore needs backticks: `` P(`blood_pressure`=2) ``.
 
 ## Using it in Python
 
@@ -56,6 +57,13 @@ Query
     └── Atom Y=0
 >>> ctfql.format(query)
 'P(Y_{X=1}=1 | X=0, Y=0)'
+```
+
+For a paper or a notebook, `to_latex` writes it in LaTeX:
+
+```python
+>>> print(ctfql.to_latex(query))
+P(Y_{X=1}=1 \mid X=0, Y=0)
 ```
 
 Or build the same query from Python objects:

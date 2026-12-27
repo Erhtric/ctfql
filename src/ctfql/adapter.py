@@ -44,12 +44,16 @@ from .ast import (
     And,
     Assignment,
     Atom,
+    Category,
+    Comparison,
     Expression,
     Factor,
     Formula,
+    Intervention,
     Nested,
     Not,
     Or,
+    PotentialOutcome,
     Product,
     Query,
     Ratio,
@@ -57,7 +61,7 @@ from .ast import (
     Value,
 )
 from .errors import UnknownVariableError, UnsupportedError
-from .formatter import _expression, _formula, _term
+from .formatter import _entry, _expression, _term
 
 __all__ = ["Adapter"]
 
@@ -70,6 +74,7 @@ ResultT = TypeVar("ResultT")
 # Features that reach an adapter inside the arguments of `atom` and `query`, where they are easy to
 # overlook. The other features have a method of their own.
 _DETAILS = {
+    "categories": "categories",
     "counterfactual_evidence": "interventions in the evidence",
     "nested": "nested interventions",
     "sources": "named distributions",
@@ -85,6 +90,7 @@ class Adapter(ABC, Generic[EventT, ResultT]):
     `supports` declares the features that show up *inside* an atom or a query, where code that does
     not expect them could ignore them by mistake:
 
+    - "categories": values may be a `Category` (`S="low"`) instead of an integer.
     - "counterfactual_evidence": atoms of the evidence may have a subscript (`Y_{X=0}=0`). This also
       covers evidence next to do(...), as in `P(Y=1 | do(X=1), Z=0)`.
     - "nested": a subscript may hold `Nested` interventions (`Y_{M_{X=0}}`).
@@ -135,7 +141,8 @@ class Adapter(ABC, Generic[EventT, ResultT]):
         """Raise `ValueError` if the variable cannot take this value. By default, all are accepted.
 
         Called for every value in a query, those of interventions included. With "symbols" in
-        `supports`, a value may be a symbol, which has no number yet.
+        `supports`, a value may be a symbol, which has no number yet. The value of a comparison such
+        as `Y>=2` is checked too.
         """
 
     # -- optional: logical expressions ---------------------------------------
@@ -150,6 +157,27 @@ class Adapter(ABC, Generic[EventT, ResultT]):
 
     def negation(self, part: EventT) -> EventT:
         """Convert "not"."""
+        raise NotImplementedError
+
+    # -- optional: free variables --------------------------------------------
+
+    def free_variable(self, outcome: PotentialOutcome) -> EventT:
+        """Convert a variable without a value, such as Y and X in `P(Y | X)`.
+
+        The query is then a whole distribution, with one probability for each value of Y and X.
+        """
+        raise NotImplementedError
+
+    # -- optional: comparisons -----------------------------------------------
+
+    def comparison(self, comparison: Comparison) -> EventT:
+        """Convert `Y>=2` or `Y_{X=0}<Y_{X=1}`.
+
+        `comparison.right` is a value or a `PotentialOutcome`. Whether the values of the variables
+        have an order, and which one, is up to the model: raise `ValueError` if they do not.
+
+        "Y!=0" does not come here: it is the `negation` of an atom.
+        """
         raise NotImplementedError
 
     # -- optional: expressions -----------------------------------------------
@@ -222,23 +250,25 @@ class Adapter(ABC, Generic[EventT, ResultT]):
         else:
             raise TypeError(f"Cannot convert object of type {type(node).__name__}")
 
-    def _check_formula(self, formula: Formula, evidence: bool) -> None:
+    def _check_formula(self, formula: Formula | PotentialOutcome, evidence: bool) -> None:
         if isinstance(formula, Atom):
-            if evidence and formula.subscript:
-                self._need_detail("counterfactual_evidence", formula)
-            assigned: list[Atom | Assignment] = [formula]
-            for item in formula.subscript:
-                if isinstance(item, Nested):
-                    self._need_detail("nested", formula)
-                    self._check_variable(item.variable)
-                    assigned += item.subscript
-                else:
-                    assigned.append(item)
-            if any(isinstance(a.value, str) for a in assigned):
-                self._need_detail("symbols", formula)
-            for a in assigned:
-                self._check_variable(a.variable)
-                self.check_value(a.variable, a.value)
+            values = [(formula.variable, formula.value)]
+            self._check_event(formula, values, formula.subscript, evidence)
+        elif isinstance(formula, PotentialOutcome):
+            self._need_method("free_variable", "variables without a value", formula)
+            self._check_variable(formula.variable)
+            self._check_event(formula, [], formula.interventions, evidence)
+        elif isinstance(formula, Comparison):
+            self._need_method("comparison", "comparisons", formula)
+            left, right = formula.left, formula.right
+            self._check_variable(left.variable)
+            if isinstance(right, PotentialOutcome):
+                self._check_variable(right.variable)
+                subscripts = left.interventions + right.interventions
+                self._check_event(formula, [], subscripts, evidence)
+            else:
+                values = [(left.variable, right)]
+                self._check_event(formula, values, left.interventions, evidence)
         elif isinstance(formula, Not):
             self._need_method("negation", "'not'", formula)
             self._check_formula(formula.operand, evidence)
@@ -249,6 +279,31 @@ class Adapter(ABC, Generic[EventT, ResultT]):
             self._need_method(name, f"'{word}'", formula)
             for operand in formula.operands:
                 self._check_formula(operand, evidence)
+
+    def _check_event(
+        self,
+        event: Atom | Comparison | PotentialOutcome,
+        values: list[tuple[str, Value]],
+        interventions: tuple[Intervention, ...],
+        evidence: bool,
+    ) -> None:
+        """Check the interventions of an atom or comparison, and `values` with theirs."""
+        if evidence and interventions:
+            self._need_detail("counterfactual_evidence", event)
+        for item in interventions:
+            if isinstance(item, Nested):
+                self._need_detail("nested", event)
+                self._check_variable(item.variable)
+                values += [(a.variable, a.value) for a in item.subscript]
+            else:
+                values.append((item.variable, item.value))
+        if any(isinstance(value, str) for _, value in values):
+            self._need_detail("symbols", event)
+        if any(isinstance(value, Category) for _, value in values):
+            self._need_detail("categories", event)
+        for variable, value in values:
+            self._check_variable(variable)
+            self.check_value(variable, value)
 
     def _check_variable(self, name: str) -> None:
         if self.variables is not None and name not in self.variables:
@@ -262,17 +317,19 @@ class Adapter(ABC, Generic[EventT, ResultT]):
     def _is_single_term(expression: Expression) -> bool:
         return len(expression.terms) == 1 and expression.terms[0][0] == 1
 
-    def _need_method(self, method: str, feature: str, node: Factor | Formula) -> None:
+    def _need_method(
+        self, method: str, feature: str, node: Factor | Formula | PotentialOutcome
+    ) -> None:
         if not self._defines(method):
             self._reject(feature, node)
 
-    def _need_detail(self, name: str, node: Factor | Formula) -> None:
+    def _need_detail(self, name: str, node: Factor | Formula | PotentialOutcome) -> None:
         if name not in self.supports:
             self._reject(_DETAILS[name], node)
 
-    def _reject(self, feature: str, node: Factor | Formula) -> None:
-        if isinstance(node, Formula):
-            text = _formula(node)
+    def _reject(self, feature: str, node: Factor | Formula | PotentialOutcome) -> None:
+        if isinstance(node, (Formula, PotentialOutcome)):
+            text = _entry(node)
         else:
             text = _expression(node) if isinstance(node, Expression) else _term(node)
         raise UnsupportedError(f"{type(self).__name__} does not support {feature}: {text}")
@@ -291,9 +348,13 @@ class Adapter(ABC, Generic[EventT, ResultT]):
             return self.ratio(self._convert(node.numerator), self._convert(node.denominator))
         return self.sum(node.bindings, node.body)
 
-    def _convert_formula(self, formula: Formula) -> EventT:
+    def _convert_formula(self, formula: Formula | PotentialOutcome) -> EventT:
+        if isinstance(formula, PotentialOutcome):
+            return self.free_variable(formula)
         if isinstance(formula, Atom):
             return self.atom(formula)
+        if isinstance(formula, Comparison):
+            return self.comparison(formula)
         if isinstance(formula, Not):
             return self.negation(self._convert_formula(formula.operand))
         parts = [self._convert_formula(f) for f in formula.operands]

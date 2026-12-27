@@ -7,23 +7,29 @@ Grammar (whitespace is ignored)::
     weight         := NUMBER (("*" | "/") NUMBER)*
     factor         := NUMBER | query | sum | "(" expression ")"
     sum            := "sum" "_" "{" NAME "=" SYMBOL ("," NAME "=" SYMBOL)* "}" term
-    query          := "P" ["_" "{" NAME "}"] "(" formula ("," formula)* [evidence] ")"
+    query          := "P" ["_" "{" NAME "}"] "(" entry ("," entry)* [evidence] ")"
     evidence       := "|" condition ("," condition)*
-    condition      := formula | do
+    condition      := entry | do
+    entry          := formula | NAME [subscript]    (the second form is a free variable)
     formula        := conjunct ("or" conjunct)*
     conjunct       := literal ("and" literal)*
     literal        := "not" literal | "(" formula ")" | atom
     do             := "do" "(" NAME "=" value ("," NAME "=" value)* ")"
-    atom           := NAME [subscript] "=" value
-    subscript      := "_" "{" intervention ("," intervention)* "}"
+    atom           := NAME [subscript] operator (value | NAME subscript)
+    operator       := "=" | "!=" | "<" | "<=" | ">" | ">="
+    subscript      := "_" "{" [intervention ("," intervention)*] "}"
     intervention   := NAME "=" value | NAME flat_subscript    (the second form is nested)
     flat_subscript := "_" "{" NAME "=" value ("," NAME "=" value)* "}"
-    value          := INT | SYMBOL
+    value          := INT | SYMBOL | CATEGORY
 
 NAME is a letter followed by letters and digits, or any text without backticks written between
 backticks (`my_var`). "_" starts a subscript, so it cannot be part of a bare name. A SYMBOL is
 written like a NAME but may end in primes (x, x', y0''). INT is a non-negative integer; NUMBER
-(a weight) may also be a decimal or use an exponent. "0" is the empty expression.
+(a weight) may also be a decimal or use an exponent. "0" is the empty expression. A CATEGORY is any
+text without double quotes, written between double quotes ("low").
+
+On the right of an operator a bare name is a symbol, and a name with a subscript is a variable: the
+variable Y without interventions is written Y_{}. "Y!=0" is read as "not Y=0".
 
 "*" and "/" group from the left. A sum covers the rest of its term, up to the next "+", "-" or ")".
 The name in P_{trial}(...) says which distribution the probability comes from. "P" and "sum" are
@@ -31,7 +37,7 @@ special only at the start of a factor, so variables can have those names.
 
 "not" binds tighter than "and", "and" tighter than "or", and the comma, which also means "and", is
 the loosest. The three words are still usable as names: "and" and "or" are operators only after a
-complete formula, and "not" is a name when "=" or "_" follows it.
+complete formula, and "not" is a name when an operator or "_" follows it.
 
 do(...) is shorthand: its assignments become the subscript of every atom of the query, evidence
 included, so P(Y=1 | do(X=1), Z=0) is P(Y_{X=1}=1 | Z_{X=1}=0). A bare "do" is a keyword only when
@@ -50,6 +56,8 @@ from .ast import (
     And,
     Assignment,
     Atom,
+    Category,
+    Comparison,
     Expression,
     Formula,
     Intervention,
@@ -57,6 +65,7 @@ from .ast import (
     Node,
     Not,
     Or,
+    PotentialOutcome,
     Query,
     Term,
     Value,
@@ -64,6 +73,7 @@ from .ast import (
     _divide,
     _multiply,
     _sum,
+    _target,
 )
 from .errors import QuerySyntaxError
 
@@ -74,6 +84,8 @@ __all__ = ["parse", "parse_query", "parse_expression"]
 _MAX_DIGITS = 4000
 _MAX_DEPTH = 100
 
+_OPERATORS = ("=", "!=", "<", "<=", ">", ">=")
+
 
 # ---------------------------------------------------------------------------
 # Tokenizer
@@ -82,7 +94,7 @@ _MAX_DEPTH = 100
 
 @dataclass(frozen=True)
 class _Token:
-    kind: str  # NAME, NUMBER, OP or END
+    kind: str  # NAME, NUMBER, CATEGORY, OP or END
     value: str
     position: int
     quoted: bool = False
@@ -93,8 +105,9 @@ _TOKEN_RE = re.compile(
     (?P<space>\s+)
     | (?P<number>[0-9]+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)? | \.[0-9]+(?:[eE][+-]?[0-9]+)?)
     | (?P<quoted>`[^`]+`)
+    | (?P<category>"[^"]+")
     | (?P<name>[A-Za-z][A-Za-z0-9]*'*)
-    | (?P<op>[_{}(),|=+\-*/])
+    | (?P<op>[!<>]= | [_{}(),|=+\-*/<>])
     """,
     re.VERBOSE,
 )
@@ -112,6 +125,8 @@ def _tokenize(text: str) -> list[_Token]:
             tokens.append(_Token("NUMBER", value, pos))
         elif kind == "quoted":
             tokens.append(_Token("NAME", value[1:-1], pos, quoted=True))
+        elif kind == "category":
+            tokens.append(_Token("CATEGORY", value[1:-1], pos))
         elif kind == "name":
             tokens.append(_Token("NAME", value, pos))
         elif kind == "op":
@@ -121,10 +136,17 @@ def _tokenize(text: str) -> list[_Token]:
     return tokens
 
 
-def _intervene(formula: Formula, subscript: tuple[Intervention, ...]) -> Formula:
+def _intervene(
+    formula: Formula | PotentialOutcome, subscript: tuple[Intervention, ...]
+) -> Formula | PotentialOutcome:
     """Give every atom of a formula the same subscript."""
+    if isinstance(formula, PotentialOutcome):
+        return PotentialOutcome(formula.variable, subscript)
     if isinstance(formula, Atom):
         return Atom(formula.variable, formula.value, subscript)
+    if isinstance(formula, Comparison):  # with a value: do(...) is rejected next to subscripts
+        outcome = PotentialOutcome(formula.left.variable, subscript)
+        return Comparison(outcome, formula.operator, formula.right)
     if isinstance(formula, Not):
         return Not(_intervene(formula.operand, subscript))
     return type(formula)(tuple(_intervene(f, subscript) for f in formula.operands))
@@ -138,7 +160,9 @@ class _Parser:
         self.text = text
         self.tokens = _tokenize(text)
         self.index = 0
-        self.atoms: list[tuple[Atom, _Token]] = []  # atoms of the current query, with their start
+        # Atoms, comparisons and free variables of the current query, with their start and whether
+        # they have a subscript, which may be the empty one.
+        self.atoms: list[tuple[Atom | Comparison | PotentialOutcome, _Token, bool]] = []
         self.depth = 0  # how deeply the formula being read is nested
         self.height = 0  # how many levels the last factor or term contains
 
@@ -178,7 +202,7 @@ class _Parser:
 
     def at_not(self) -> bool:
         following = self.peek()
-        is_name = following.kind == "OP" and following.value in ("=", "_")
+        is_name = following.kind == "OP" and following.value in ("_", *_OPERATORS)
         return self.at_word("not") and not is_name
 
     def advance(self) -> _Token:
@@ -205,9 +229,11 @@ class _Parser:
         token = self.current
         if token.kind == "NAME":
             return self.advance().value
+        if token.kind == "CATEGORY":
+            return Category(self.advance().value)
         if token.kind != "NUMBER" or not token.value.isdigit():
             raise self.error(
-                "Expected a value (a non-negative integer or a symbol), "
+                "Expected a value (a non-negative integer, a symbol or a word in double quotes), "
                 f"found {self.describe(token)}"
             )
         self.check_size(token)
@@ -344,11 +370,11 @@ class _Parser:
             self.expect_op("}")
         self.expect_op("(")
         self.atoms = []
-        event = [self.formula()]
+        event = [self.entry()]
         while self.at_op(","):
             self.advance()
-            event.append(self.formula())
-        evidence: list[Formula] = []
+            event.append(self.entry())
+        evidence: list[Formula | PotentialOutcome] = []
         targets: set[tuple[str, tuple[Intervention, ...]]] = set()
         done: list[Intervention] = []  # the assignments of every do(...)
         if self.at_op("|"):
@@ -358,15 +384,17 @@ class _Parser:
                     self.do(done)
                 else:
                     first = len(self.atoms)
-                    formula = self.formula()
+                    formula = self.entry()
                     evidence.append(formula)
                     # Only plain atoms must be unique: "X=0 or X=1" is valid evidence.
                     parts = formula.operands if isinstance(formula, And) else (formula,)
                     plain = {id(f) for f in parts}
-                    for atom, start in self.atoms[first:]:
+                    for atom, start, _ in self.atoms[first:]:
                         if id(atom) not in plain:
                             continue
-                        target = (atom.variable, atom.subscript)
+                        target = _target(atom)
+                        if target is None:
+                            continue
                         if target in targets:
                             raise self.error(f"Evidence on {atom.variable!r} given twice", start)
                         targets.add(target)
@@ -375,8 +403,8 @@ class _Parser:
                 self.advance()
         self.expect_op(")")
         if done:
-            for atom, start in self.atoms:
-                if atom.subscript:
+            for _, start, has_subscript in self.atoms:
+                if has_subscript:
                     raise self.error(
                         "do(...) cannot be combined with subscripts: "
                         "write the interventions as subscripts, e.g. Y_{X=1}",
@@ -385,6 +413,20 @@ class _Parser:
             event = [_intervene(f, tuple(done)) for f in event]
             evidence = [_intervene(f, tuple(done)) for f in evidence]
         return Query(tuple(event), tuple(evidence), source)
+
+    def entry(self) -> Formula | PotentialOutcome:
+        """Parse a formula or a free variable: a name with nothing to compare it with."""
+        start, index = self.current, self.index
+        if start.kind == "NAME" and not self.at_not():
+            variable = self.expect_name()
+            has_subscript = self.at_op("_")
+            subscript = self.outcome_subscript() if has_subscript else ()
+            if self.at_op(",", "|", ")"):
+                outcome = PotentialOutcome(variable, subscript)
+                self.atoms.append((outcome, start, has_subscript))
+                return outcome
+            self.index = index
+        return self.formula()
 
     def formula(self) -> Formula:
         operands = [self.conjunct()]
@@ -419,16 +461,37 @@ class _Parser:
         self.interventions(assignments, "do(...) only accepts assignments such as X=1")
         self.expect_op(")")
 
-    def atom(self) -> Atom:
+    def atom(self) -> Formula:
         if self.at_do():
             raise self.error("do(...) is only allowed after '|', as a separate condition")
         start = self.current
         variable = self.expect_name()
-        subscript = self.subscript(nested_error=None) if self.at_op("_") else ()
-        self.expect_op("=")
-        atom = Atom(variable, self.expect_value(), subscript)
-        self.atoms.append((atom, start))
-        return atom
+        has_subscript = self.at_op("_")
+        subscript = self.outcome_subscript() if has_subscript else ()
+        if not self.at_op(*_OPERATORS):
+            self.expect_op("=")
+        operator = self.advance().value
+        negated = operator == "!="
+        if negated:
+            operator = "="
+        following = self.peek()
+        if self.current.kind == "NAME" and following.kind == "OP" and following.value == "_":
+            right = PotentialOutcome(self.expect_name(), self.outcome_subscript())
+            atom = Comparison(PotentialOutcome(variable, subscript), operator, right)
+            has_subscript = True
+        elif operator == "=":
+            atom = Atom(variable, self.expect_value(), subscript)
+        else:
+            atom = Comparison(PotentialOutcome(variable, subscript), operator, self.expect_value())
+        self.atoms.append((atom, start, has_subscript))
+        return Not(atom) if negated else atom
+
+    def outcome_subscript(self) -> tuple[Intervention, ...]:
+        """Parse the subscript of an outcome, which may be the empty `_{}`."""
+        if self.peek().value == "{" and self.tokens[self.index + 2].value == "}":
+            self.index += 3
+            return ()
+        return self.subscript(nested_error=None)
 
     def subscript(self, nested_error: str | None) -> tuple[Intervention, ...]:
         """Parse `_{...}`. Nesting is allowed when `nested_error` is None, else it is the error."""

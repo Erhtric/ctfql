@@ -10,6 +10,10 @@
     'P(Y_{X=1}=1 or not Y_{X=0}=1 | X=0)'
     >>> format(P(Y.subscript(M.subscript(X.equals(0))).equals(1)))
     'P(Y_{M_{X=0}}=1)'
+    >>> format(P(Y.subscript(X.equals(1)).greater_than(Y)))
+    'P(Y_{}<Y_{X=1})'
+    >>> format(P(Y, given=X))
+    'P(Y | X)'
 
 A `Variable` is only a name. Domains, cardinalities and models belong to the consuming library.
 """
@@ -27,12 +31,11 @@ from .ast import (
     Formula,
     Intervention,
     Nested,
+    PotentialOutcome,
     Query,
-    Value,
     _check_name,
-    _check_subscript,
+    _Comparable,
     _Linear,
-    _sorted_subscript,
     _sum,
 )
 
@@ -40,17 +43,16 @@ __all__ = ["P", "PotentialOutcome", "Variable", "sum_over", "variables"]
 
 
 @dataclass(frozen=True, slots=True)
-class Variable:
-    """A variable name from which atoms and potential outcomes are built."""
+class Variable(_Comparable):
+    """A variable name from which atoms, comparisons and potential outcomes are built."""
 
     name: str
 
     def __post_init__(self) -> None:
         _check_name(self.name, "Variable name")
 
-    def equals(self, value: Value) -> Atom:
-        """The atom `Y=value`."""
-        return Atom(self.name, value)
+    def _outcome(self) -> PotentialOutcome:
+        return PotentialOutcome(self.name)
 
     def subscript(self, *interventions: Atom | PotentialOutcome) -> PotentialOutcome:
         """The potential outcome `Y_{...}`.
@@ -61,26 +63,9 @@ class Variable:
         Raises:
             ValueError: If there are no interventions, or one of them is not of these forms.
         """
+        if not interventions:
+            raise ValueError(f"Subscript of {self.name} needs at least one intervention")
         return PotentialOutcome(self.name, tuple(_intervention(i) for i in interventions))
-
-
-@dataclass(frozen=True, slots=True)
-class PotentialOutcome:
-    """A variable under interventions, `Y_{X=1}`. Give it a value with `equals` to get an atom."""
-
-    variable: str
-    interventions: tuple[Intervention, ...]
-
-    def __post_init__(self) -> None:
-        _check_name(self.variable, "Variable name")
-        _check_subscript(self.interventions, f"Subscript of {self.variable}", nested=True)
-        if not self.interventions:
-            raise ValueError(f"Subscript of {self.variable} needs at least one intervention")
-        object.__setattr__(self, "interventions", _sorted_subscript(self.interventions))
-
-    def equals(self, value: Value) -> Atom:
-        """The atom `Y_{...}=value`."""
-        return Atom(self.variable, value, self.interventions)
 
 
 def _intervention(item: object) -> Intervention:
@@ -99,14 +84,21 @@ def variables(*names: str) -> tuple[Variable, ...]:
     return tuple(Variable(name) for name in names)
 
 
-def P(
-    *events: Formula, given: Formula | Iterable[Formula] = (), source: str | None = None
-) -> Query:
+Entry = Formula | Variable | PotentialOutcome
+
+
+def P(*events: Entry, given: Entry | Iterable[Entry] = (), source: str | None = None) -> Query:
     """The query `P(event, ... | given, ...)`, or `P_{source}(...)` with a `source`.
 
-    `given` is one formula or several.
+    `given` is one formula or several. A variable or potential outcome without a value is free:
+    `P(Y, given=X)` is `P(Y | X)`.
     """
-    return Query(events, (given,) if isinstance(given, Formula) else tuple(given), source)
+    evidence = (given,) if isinstance(given, Entry) else tuple(given)
+    return Query(tuple(map(_entry, events)), tuple(map(_entry, evidence)), source)
+
+
+def _entry(item: Entry) -> Formula | PotentialOutcome:
+    return item._outcome() if isinstance(item, _Comparable) else item
 
 
 def sum_over(*bindings: Atom, of: Factor) -> Expression:
@@ -124,7 +116,7 @@ def sum_over(*bindings: Atom, of: Factor) -> Expression:
         ValueError: If a binding is not of this form, or there are none.
     """
     for binding in bindings:
-        if not isinstance(binding, Atom) or binding.subscript or isinstance(binding.value, int):
+        if not isinstance(binding, Atom) or binding.subscript or not isinstance(binding.value, str):
             raise ValueError(
                 f"A sum needs atoms with a symbol, such as M.equals('m'); got {binding!r}"
             )

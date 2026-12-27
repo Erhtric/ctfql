@@ -47,7 +47,7 @@ def test_builder_objects_compare_by_value():
         (lambda: Y.subscript(X.equals(0), X.equals(1)), "more than once"),
         (lambda: Y.subscript(M.subscript(W.subscript(X.equals(0)))), "one level"),
         (lambda: P(), "at least one atom"),
-        (lambda: P(Y), "tuples of formulas"),
+        (lambda: P("Y"), "tuples of formulas"),
     ],
 )
 def test_invalid_builds_raise(build, message):

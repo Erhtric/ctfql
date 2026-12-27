@@ -60,6 +60,6 @@ def test_links(page):
 @pages
 def test_queries_in_tables_are_valid(page):
     for line in prose(page.read_text(encoding="utf-8")).splitlines():
-        for text in re.findall(r"`(P\(.+?\))`(?= \|)", line) if line.startswith("|") else []:
+        for text in re.findall(r"`(P\([^`]+\))`", line) if line.startswith("|") else []:
             if "\u2026" not in text and not re.search(r"\b[AB]\b(?!=)", text):
                 ctfql.parse(text.replace("\\|", "|"))

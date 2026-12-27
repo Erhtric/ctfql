@@ -1,5 +1,6 @@
 """The Adapter contract: what is converted, what is rejected, and one that computes numbers."""
 
+import operator
 import pickle
 from contextlib import contextmanager
 from fractions import Fraction
@@ -11,7 +12,9 @@ import pytest
 from ctfql import (
     Adapter,
     Assignment,
+    Category,
     Nested,
+    PotentialOutcome,
     UnknownVariableError,
     UnsupportedError,
     parse,
@@ -195,7 +198,15 @@ class Evaluator(Adapter):
     U is a hidden cause of X and Y, and X affects Y only through M. Each source has its own U.
     """
 
-    supports = {"counterfactual_evidence", "nested", "sources", "symbols"}
+    supports = {"categories", "counterfactual_evidence", "nested", "sources", "symbols"}
+    categories = {"no": 0, "yes": 1}
+    operators = {
+        "=": operator.eq,
+        "<": operator.lt,
+        "<=": operator.le,
+        ">": operator.gt,
+        ">=": operator.ge,
+    }
     sources = {None: Fraction(1, 3), "trial": Fraction(1, 2)}
     noise = {"Ux": Fraction(1, 4), "Um": Fraction(1, 5), "Uy": Fraction(2, 5)}
     model = {
@@ -204,10 +215,13 @@ class Evaluator(Adapter):
         "Y": lambda v, u: (v["M"] & u["Uy"]) | u["U"],
     }
 
-    def __init__(self, **symbols):
+    def __init__(self, free=None, **symbols):
+        self.free = free or {}  # the value at which to evaluate each free variable
         self.symbols = symbols
 
     def number(self, value):
+        if isinstance(value, Category):
+            return self.categories[value.name]
         return self.symbols[value] if isinstance(value, str) else value
 
     def solve(self, u, subscript):
@@ -224,6 +238,23 @@ class Evaluator(Adapter):
 
     def atom(self, atom):
         return lambda u: self.solve(u, atom.subscript)[atom.variable] == self.number(atom.value)
+
+    def free_variable(self, outcome):
+        name = outcome.variable
+        return lambda u: self.solve(u, outcome.interventions)[name] == self.free[name]
+
+    def comparison(self, comparison):
+        left, right = comparison.left, comparison.right
+        compare = self.operators[comparison.operator]
+
+        def holds(u):
+            if isinstance(right, PotentialOutcome):
+                other = self.solve(u, right.interventions)[right.variable]
+            else:
+                other = self.number(right)
+            return compare(self.solve(u, left.interventions)[left.variable], other)
+
+        return holds
 
     def conjunction(self, parts):
         return lambda u: all(part(u) for part in parts)

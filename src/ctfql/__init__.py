@@ -23,6 +23,8 @@ from .ast import (
     And,
     Assignment,
     Atom,
+    Category,
+    Comparison,
     Expression,
     Factor,
     Formula,
@@ -31,6 +33,7 @@ from .ast import (
     Node,
     Not,
     Or,
+    PotentialOutcome,
     Product,
     Query,
     Ratio,
@@ -38,18 +41,21 @@ from .ast import (
     Term,
     Value,
 )
-from .builder import P, PotentialOutcome, Variable, sum_over, variables
+from .builder import P, Variable, sum_over, variables
 from .errors import QuerySyntaxError, UnknownVariableError, UnsupportedError
 from .formatter import format, tree
 from .parser import parse, parse_expression, parse_query
+from .tex import to_latex
 
-__version__ = "0.6.5"
+__version__ = "0.6.6"
 
 __all__ = [
     "Adapter",
     "And",
     "Assignment",
     "Atom",
+    "Category",
+    "Comparison",
     "Expression",
     "Factor",
     "Formula",
@@ -75,6 +81,7 @@ __all__ = [
     "parse_expression",
     "parse_query",
     "sum_over",
+    "to_latex",
     "tree",
     "variables",
     "__version__",

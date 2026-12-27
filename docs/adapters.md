@@ -45,6 +45,9 @@ MyAdapter(scm).convert(ctfql.parse("P(Y_{X=1}=1) - P(Y_{X=0}=1)"))
 | To support | Do this |
 |---|---|
 | `or`, `not`, and `and` inside them | define `disjunction`, `negation`, `conjunction` |
+| variables without a value (`P(Y \| X)`) | define `free_variable` |
+| comparisons (`Y>=2`, `Y_{X=1} > Y_{X=0}`) | define `comparison`; `Y!=0` needs `negation` instead |
+| words as values (`S="low"`) | add `"categories"` to `supports` |
 | weighted sums, `*`, `/` | define `linear_combination`, `product`, `ratio` |
 | `sum_{M=m}` | define `sum`, and add `"symbols"` to `supports` |
 | symbolic values (`X=x`) | add `"symbols"` to `supports` |

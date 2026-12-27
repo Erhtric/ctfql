@@ -11,19 +11,27 @@ library converts them into its own objects.
     P(Y=1 | X=0)            Query((Atom("Y", 1),), evidence=(Atom("X", 0),))
     P(Y_{X=x}=y)            Query((Atom("Y", "y", (Assignment("X", "x"),)),))
     P(Y=1 or not X=0)       Query((Or((Atom("Y", 1), Not(Atom("X", 0)))),))
+    P(Y | X)                Query((PotentialOutcome("Y"),), evidence=(PotentialOutcome("X"),))
+    P(Y>=2)                 Query((Comparison(PotentialOutcome("Y"), ">=", 2),))
+    P(S="low")              Query((Atom("S", Category("low")),))
     P(..) - 1/2 * P(..)     Expression(((Fraction(1), q1), (Fraction(-1, 2), q2)))
     P(..) * P(..)           Expression(((Fraction(1), Product((q1, q2))),))
     P(..) / P(..)           Expression(((Fraction(1), Ratio(q1, q2)),))
     sum_{M=m} P(..)         Expression(((Fraction(1), Sum((Assignment("M", "m"),), q)),))
 
-A value is either a non-negative integer or a symbol (a string such as "x" or "x'"). A subscript
-holds interventions: an `Assignment` sets a variable to a value, a `Nested` sets it to the
-value it would take under another intervention.
+A value is a non-negative integer, a symbol (a string such as "x" or "x'") that stands for some
+value, or a `Category`, which is a value that is a word. A subscript holds interventions: an
+`Assignment` sets a variable to a value, a `Nested` sets it to the value it would take under another
+intervention.
 
-The entries of a query and of its evidence are formulas: an `Atom`, or atoms combined with `And`,
-`Or` and `Not`. Formulas keep the structure they were written with; the only rewriting is that an
-`And` directly inside an `And` (or an `Or` inside an `Or`) is merged into it. In Python, `&`, `|`
-and `~` combine formulas, and `+`, `-`, `*` and `/` combine queries into expressions.
+The entries of a query and of its evidence are formulas: an `Atom`, a `Comparison`, or these
+combined with `And`, `Or` and `Not`. An entry can also be a `PotentialOutcome`, a variable without a
+value: `P(Y | X)` is the whole conditional distribution instead of one probability.
+
+Formulas keep the structure they were written with; the only rewriting is that an `And` directly
+inside an `And` (or an `Or` inside an `Or`) is merged into it, and that comparisons between outcomes
+are turned around to use `<`, `<=` or `=`. In Python, `&`, `|` and `~` combine formulas, and `+`,
+`-`, `*` and `/` combine queries into expressions.
 
 An `Expression` adds up weighted terms: queries, or products, ratios and sums over the values of a
 variable. This is enough to hold the formulas that identification algorithms return. No algebra is
@@ -51,6 +59,9 @@ __all__ = [
     "Nested",
     "Intervention",
     "Atom",
+    "Category",
+    "Comparison",
+    "PotentialOutcome",
     "And",
     "Or",
     "Not",
@@ -66,24 +77,43 @@ __all__ = [
     "Value",
 ]
 
-Value = int | str
-"""The value of a variable: a non-negative integer, or a symbol such as "x" or "x'"."""
-
 
 def _check_name(name: object, what: str) -> None:
     if not isinstance(name, str) or not name or "`" in name:
         raise ValueError(f"{what} must be a non-empty string without backticks, got {name!r}")
 
 
+@dataclass(frozen=True, slots=True)
+class Category:
+    """A value that is a word: `"low"` in `S="low"`.
+
+    Unlike a symbol, which stands for some value, a category is itself a value of the variable.
+    """
+
+    name: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.name, str) or not self.name or '"' in self.name:
+            raise ValueError(
+                f"A category must be a non-empty string without double quotes, got {self.name!r}"
+            )
+
+
+Value = int | str | Category
+"""The value of a variable: a non-negative integer, a symbol such as "x", or a `Category`."""
+
+
 def _check_value(value: object, what: str) -> None:
+    if isinstance(value, Category):
+        return
     if isinstance(value, str):
         if value and "`" not in value:
             return
     elif isinstance(value, int) and not isinstance(value, bool) and value >= 0:
         return
     raise ValueError(
-        f"{what} must be a non-negative integer or a non-empty symbol without backticks, "
-        f"got {value!r}"
+        f"{what} must be a non-negative integer, a non-empty symbol without backticks or a "
+        f"Category, got {value!r}"
     )
 
 
@@ -102,11 +132,13 @@ def _check_subscript(subscript: tuple[Intervention, ...], what: str, nested: boo
         raise ValueError(f"{what} intervenes on {duplicates} more than once")
 
 
-# Sort keys. Integers come before symbols, and assignments before nested interventions, so that
-# keys of different kinds never compare an int with a str.
+# Sort keys. Integers come before symbols, symbols before categories, and assignments before nested
+# interventions, so that keys of different kinds never compare an int with a str.
 
 
 def _value_key(value: Value) -> tuple:
+    if isinstance(value, Category):
+        return (2, 0, value.name)
     return (1, 0, value) if isinstance(value, str) else (0, value, "")
 
 
@@ -192,6 +224,108 @@ class Atom(_Logical):
         object.__setattr__(self, "subscript", _sorted_subscript(self.subscript))
 
 
+class _Comparable:
+    """The methods that turn a variable, with or without interventions, into an event."""
+
+    __slots__ = ()
+
+    def _outcome(self) -> PotentialOutcome:
+        raise NotImplementedError
+
+    def equals(self, other: Value | _Comparable) -> Atom | Comparison:
+        """The atom `Y=value`, or the comparison `Y_{X=1}=Y_{X=0}` with another outcome."""
+        outcome = self._outcome()
+        if isinstance(other, _Comparable):
+            return Comparison(outcome, "=", other._outcome())
+        return Atom(outcome.variable, other, outcome.interventions)
+
+    def less_than(self, other: Value | _Comparable) -> Comparison:
+        """`Y<other`, where `other` is a value, a variable or a potential outcome."""
+        return self._compare("<", other)
+
+    def at_most(self, other: Value | _Comparable) -> Comparison:
+        """`Y<=other`, where `other` is a value, a variable or a potential outcome."""
+        return self._compare("<=", other)
+
+    def greater_than(self, other: Value | _Comparable) -> Comparison:
+        """`Y>other`, where `other` is a value, a variable or a potential outcome."""
+        return self._compare(">", other)
+
+    def at_least(self, other: Value | _Comparable) -> Comparison:
+        """`Y>=other`, where `other` is a value, a variable or a potential outcome."""
+        return self._compare(">=", other)
+
+    def _compare(self, operator: str, other: Value | _Comparable) -> Comparison:
+        right = other._outcome() if isinstance(other, _Comparable) else other
+        return Comparison(self._outcome(), operator, right)
+
+
+@dataclass(frozen=True, slots=True)
+class PotentialOutcome(_Comparable):
+    """A variable under interventions, `Y_{X=1}`, or under none, `Y_{}`.
+
+    It has no value, so it is not an event: give it a value with `equals`, or compare it. Directly
+    in a query it is a free variable, which stands for each of its values: `P(Y | X)`.
+    """
+
+    variable: str
+    interventions: tuple[Intervention, ...] = ()
+
+    def __post_init__(self) -> None:
+        _check_name(self.variable, "Variable name")
+        _check_subscript(self.interventions, f"Subscript of {self.variable}", nested=True)
+        object.__setattr__(self, "interventions", _sorted_subscript(self.interventions))
+
+    def _outcome(self) -> PotentialOutcome:
+        return self
+
+
+_FLIPPED = {"=": "=", "<": ">", "<=": ">=", ">": "<", ">=": "<="}
+
+
+@dataclass(frozen=True, slots=True)
+class Comparison(_Logical):
+    """An outcome compared with a value, `Y>=2`, or with another outcome, `Y_{X=0}<Y_{X=1}`.
+
+    `operator` is "<", "<=", ">" or ">=", or "=" between two outcomes. An outcome equal to a value
+    is an `Atom`, and "!=" is the `Not` of an equality.
+
+    Between two outcomes, ">" and ">=" are turned around, and the sides of "=" are sorted. So
+    `Y_{X=1}>Y_{X=0}` and `Y_{X=0}<Y_{X=1}` are equal.
+    """
+
+    left: PotentialOutcome
+    operator: str
+    right: PotentialOutcome | Value
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.left, PotentialOutcome):
+            raise ValueError(
+                f"The left of a comparison must be a PotentialOutcome, got {self.left!r}"
+            )
+        if not isinstance(self.operator, str) or self.operator not in _FLIPPED:
+            raise ValueError(
+                f"A comparison operator must be one of {', '.join(_FLIPPED)}, got {self.operator!r}"
+            )
+        if not isinstance(self.right, PotentialOutcome):
+            _check_value(self.right, f"The value compared with {self.left.variable}")
+            if self.operator == "=":
+                raise ValueError("Use an Atom to say that a variable is equal to a value")
+            return
+        swap = self.operator in (">", ">=")
+        if self.operator == "=":
+            swap = _outcome_key(self.right) < _outcome_key(self.left)
+        if swap:
+            left, right = self.right, self.left
+            object.__setattr__(self, "left", left)
+            object.__setattr__(self, "operator", _FLIPPED[self.operator])
+            object.__setattr__(self, "right", right)
+
+
+def _outcome_key(outcome: PotentialOutcome) -> tuple:
+    return (outcome.variable, _subscript_key(outcome.interventions))
+
+
 def _operands(kind: type[And] | type[Or], operands: object) -> tuple[Formula, ...]:
     """Check the operands of an `And` or `Or`, merge nested ones of the same kind, and sort."""
     if not isinstance(operands, tuple) or not all(isinstance(f, _Logical) for f in operands):
@@ -237,16 +371,23 @@ class Not(_Logical):
             raise ValueError(f"The operand of Not must be a formula, got {self.operand!r}")
 
 
-Formula = Atom | And | Or | Not
-"""An event: an atom, or atoms combined with `And`, `Or` and `Not`."""
+Formula = Atom | Comparison | And | Or | Not
+"""An event: an atom or a comparison, or these combined with `And`, `Or` and `Not`."""
 
 
-def _formula_key(formula: Formula) -> tuple:
+def _formula_key(formula: Formula | PotentialOutcome) -> tuple:
     # The leading number keeps keys of different kinds from being compared any further.
     if isinstance(formula, Atom):
         return (0, _atom_key(formula))
+    if isinstance(formula, PotentialOutcome):  # before the atoms of the same variable
+        return (0, (*_outcome_key(formula), (-1, 0, "")))
     if isinstance(formula, Not):
         return (1, _formula_key(formula.operand))
+    if isinstance(formula, Comparison):
+        right = formula.right
+        is_outcome = isinstance(right, PotentialOutcome)
+        right_key = _outcome_key(right) if is_outcome else _value_key(right)
+        return (4, _outcome_key(formula.left), formula.operator, is_outcome, right_key)
     kind = 2 if isinstance(formula, And) else 3
     return (kind, tuple(_formula_key(f) for f in formula.operands))
 
@@ -314,18 +455,19 @@ class _Linear:
 class Query(_Linear):
     """A conjunction of formulas with optional evidence: `P(formula, ... | formula, ...)`.
 
-    The entries of `atoms` and `evidence` are plain `Atom`s unless the query uses `or` or `not`. A
-    top-level `And` is split into its operands, so `P(A and B)` equals `P(A, B)`.
+    The entries of `atoms` and `evidence` are plain `Atom`s unless the query uses `or`, `not` or
+    comparisons, or has free variables, which are `PotentialOutcome`s. A top-level `And` is split
+    into its operands, so `P(A and B)` equals `P(A, B)`.
 
     Evidence may be counterfactual (`P(Y_{X=1}=1 | Y_{X=0}=0)`). Each target (a variable with its
-    subscript) may appear only once among the plain atoms of the evidence.
+    subscript) may appear only once among the plain atoms and free variables of the evidence.
 
     `source` names the distribution the probability is taken from (`P_{trial}(...)`), for formulas
     that combine several. It is None when the query does not say.
     """
 
-    atoms: tuple[Formula, ...]
-    evidence: tuple[Formula, ...] = ()
+    atoms: tuple[Formula | PotentialOutcome, ...]
+    evidence: tuple[Formula | PotentialOutcome, ...] = ()
     source: str | None = None
 
     def __post_init__(self) -> None:
@@ -334,16 +476,16 @@ class Query(_Linear):
         if not isinstance(self.atoms, tuple) or not self.atoms:
             raise ValueError("A query needs at least one atom")
         if not isinstance(self.evidence, tuple) or not all(
-            isinstance(f, _Logical) for f in self.atoms + self.evidence
+            isinstance(f, (_Logical, PotentialOutcome)) for f in self.atoms + self.evidence
         ):
             raise ValueError("Query atoms and evidence must be tuples of formulas")
         atoms, evidence = _merge(And, self.atoms), _merge(And, self.evidence)
         seen: set[tuple[str, tuple[Intervention, ...]]] = set()
         repeated: set[str] = set()
         for e in evidence:
-            if not isinstance(e, Atom):
+            target = _target(e)
+            if target is None:
                 continue
-            target = (e.variable, e.subscript)  # subscripts are already sorted
             if target in seen:
                 repeated.add(e.variable)
             seen.add(target)
@@ -351,6 +493,17 @@ class Query(_Linear):
             raise ValueError(f"Evidence on {sorted(repeated)} given more than once")
         object.__setattr__(self, "atoms", tuple(sorted(atoms, key=_formula_key)))
         object.__setattr__(self, "evidence", tuple(sorted(evidence, key=_formula_key)))
+
+
+def _target(
+    entry: Formula | PotentialOutcome,
+) -> tuple[str, tuple[Intervention, ...]] | None:
+    """The variable and subscript of an atom or free variable, None for other formulas."""
+    if isinstance(entry, Atom):
+        return (entry.variable, entry.subscript)
+    if isinstance(entry, PotentialOutcome):
+        return (entry.variable, entry.interventions)
+    return None
 
 
 def _weight(weight: object) -> Fraction:

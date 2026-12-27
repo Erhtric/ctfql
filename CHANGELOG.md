@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.6.6 (2026-12-27)
+
+**Adapters:** a formula can now be a `Comparison`, a value can be a `Category`, and an entry of a query can
+be a `PotentialOutcome` without a value. Subclasses of `ctfql.Adapter` reject all three until they support them. Code that walks the tree itself must handle or reject
+them. Existing queries give the same tree as before.
+
+- **Added:** variables without a value, for whole distributions: `P(Y | X)`. They are stored as
+  `PotentialOutcome` nodes, and adapters support them with `Adapter.free_variable`. As a result `P(Y)`,
+  which was an error, is now valid.
+- **Added:** `ctfql.to_latex`, which writes a query or a formula in LaTeX.
+- **Added:** comparisons with a value, `P(Y>=2)` and `P(Y!=0)`, and between outcomes,
+  `P(Y_{X=1} > Y_{X=0})`, with the node `Comparison` and the method `Adapter.comparison`.
+- **Added:** `Y_{}`, the variable Y without interventions, to compare with it: `P(Y_{X=1} > Y_{})`.
+- **Added:** words as values, `P(Severity="low")`, stored as `Category("low")`. Adapters declare
+  `"categories"` in `supports`. A word without quotes is still a symbol.
+- **Added:** the methods `less_than`, `at_most`, `greater_than` and `at_least` of variables and potential
+  outcomes. `equals` also accepts another variable or potential outcome.
+- **Changed:** the documentation is split into a short README and the pages in `docs/`.
+
 ## 0.6.5 (2026-12-27)
 
 - **Added:** `ctfql.Adapter`, an abstract base class for converting queries into the objects or numbers of
