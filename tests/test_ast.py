@@ -21,18 +21,28 @@ def sub(**assignments):
         (lambda: Atom("Y", 1.0), "non-negative integer"),
         (lambda: Atom("Y", ""), "non-empty symbol"),
         (lambda: Atom("Y", "y`"), "without backticks"),
-        (lambda: Atom("Y", 1, (Assignment("X", 0), Assignment("X", 1))), "more than once"),
+        (
+            lambda: Atom("Y", 1, (Assignment("X", 0), Assignment("X", 1))),
+            "more than once",
+        ),
         (lambda: Assignment("M", Nested("M", sub(X=1))), "non-negative integer"),
         (lambda: Nested("M", ()), "non-empty subscript"),
         (lambda: Nested("M", (Nested("W", sub(X=1)),)), "one level"),
         (lambda: Nested("M", ("X=1",)), "tuple of Assignment"),
-        (lambda: Atom("Y", 1, (Assignment("M", 0), Nested("M", sub(X=1)))), "more than once"),
+        (
+            lambda: Atom("Y", 1, (Assignment("M", 0), Nested("M", sub(X=1)))),
+            "more than once",
+        ),
         (lambda: Atom("Y", 1, ("X=1",)), "tuple of Assignment or Nested"),
         (lambda: Query(()), "at least one atom"),
-        (lambda: Query((Atom("Y", 1),), (Atom("X", 0), Atom("X", 1))), "more than once"),
+        (
+            lambda: Query((Atom("Y", 1),), (Atom("X", 0), Atom("X", 1))),
+            "more than once",
+        ),
         (
             lambda: Query(
-                (Atom("Y", 1),), (Atom("X", 0, sub(Z=1, W=0)), Atom("X", 1, sub(W=0, Z=1)))
+                (Atom("Y", 1),),
+                (Atom("X", 0, sub(Z=1, W=0)), Atom("X", 1, sub(W=0, Z=1))),
             ),
             "more than once",
         ),
@@ -47,7 +57,10 @@ def sub(**assignments):
             "more than once",
         ),
         (lambda: Expression(((1.0, "P(Y=1)"),)), "(weight, Query)"),
-        (lambda: Expression(((float("nan"), Query((Atom("Y", 1),))),)), "finite number"),
+        (
+            lambda: Expression(((float("nan"), Query((Atom("Y", 1),))),)),
+            "finite number",
+        ),
         (lambda: Expression(((True, Query((Atom("Y", 1),))),)), "finite number"),
     ],
 )
@@ -101,7 +114,11 @@ def test_terms_may_have_different_and_counterfactual_evidence():
 
 
 def test_nested_interventions_sort_with_assignments():
-    a = Atom("Y", 1, (Assignment("X", 0), Nested("M", (Assignment("Z", 1), Assignment("X", 1)))))
+    a = Atom(
+        "Y",
+        1,
+        (Assignment("X", 0), Nested("M", (Assignment("Z", 1), Assignment("X", 1)))),
+    )
     assert a.subscript == (Nested("M", sub(X=1, Z=1)), Assignment("X", 0))
     # The same variable as an assignment in one atom and nested in another still sorts.
     q = Query((Atom("Y", 1, (Nested("M", sub(X=1)),)), Atom("Y", 1, sub(M=0))))

@@ -32,9 +32,10 @@ objects ── builder ──┘                 └── adapter ─> your lib
 | `ctfql.parser` | text to tree: `parse`, `parse_query`, `parse_expression` |
 | `ctfql.builder` | objects to tree: `variables`, `Variable`, `P`, `sum_over` |
 | `ctfql.formatter` | tree to text: `format` writes the query, `tree` draws its structure |
-| `ctfql.errors` | `QuerySyntaxError`, raised by the parser |
+| `ctfql.adapter` | tree to your library: the base class `Adapter` |
+| `ctfql.errors` | `QuerySyntaxError`, raised by the parser, and `UnsupportedError`, raised by adapters |
 
-`ast` depends on no other module; the parser, the builder and the formatter depend on it but not on each other. The adapter lives in the consuming library, along with everything that needs a model: domains and cardinalities, assumptions, logical simplification, identification and estimation.
+`ast` depends on no other module; the parser, the builder and the formatter depend on it but not on each other. `Adapter` only defines the contract: the adapter itself lives in the consuming library, along with everything that needs a model: domains and cardinalities, assumptions, logical simplification, identification and estimation.
 
 ## Dependencies
 
@@ -43,9 +44,9 @@ By design the library has no dependencies. It runs on Python 3.10 or later. The 
 ## Install
 
 ```bash
-pip install "ctfql @ git+https://github.com/Erhtric/ctfql@v0.6.0"
+pip install "ctfql @ git+https://github.com/Erhtric/ctfql@v0.6.5"
 # or, with uv
-uv add "ctfql @ git+https://github.com/Erhtric/ctfql" --tag v0.6.0
+uv add "ctfql @ git+https://github.com/Erhtric/ctfql" --tag v0.6.5
 ```
 
 ## The language
@@ -121,6 +122,35 @@ QuerySyntaxError: Expected ')', found end of input (at position 17)
                    ^
 ```
 
+## What a query means
+
+ctfql writes queries, and the meaning comes from the causal model that they are asked about. This is the reading that the notation assumes, and the one that an adapter should implement.
+
+A **structural causal model** (SCM) has background variables *U* with a probability distribution, and an equation that computes each other variable from its causes and from *U*. Once *U* takes a value *u*, every variable has a value. For a given *u*:
+
+| Text | Meaning |
+|---|---|
+| `Y=1` | Y is 1 in the model as it is |
+| `Y_{X=1}=1` | Y is 1 after replacing the equation of X by the constant 1, for the same *u* |
+| `Y_{M_{X=0}}=1` | Y is 1 after setting M to the value it has when X is set to 0, for the same *u* |
+| `A or B`, `A and B`, `not A` | the usual logic, for the same *u* |
+
+Probabilities come from the distribution of *U*:
+
+| Text | Meaning |
+|---|---|
+| `P(A)` | the probability of the values *u* for which A is true |
+| `P(A \| B)` | `P(A, B) / P(B)`, undefined when `P(B)` is 0 |
+| `P(A \| do(X=1), B)` | `P(A \| B)` in the model where X is set to 1, so B is observed after the intervention |
+| `P_{trial}(A)` | `P(A)` in the model or population called `trial` |
+| `sum_{M=m} ...` | the sum over all the values that M can take in the model |
+
+- **Potential outcomes share the same *u*.** This is what gives a joint query such as `P(Y_{X=1}=1, Y_{X=0}=0)` its meaning: both outcomes belong to the same individual.
+- **The equations must have a single solution** for every *u*, also after an intervention. This always holds when there are no causal cycles.
+- **The query does not contain the model**, because the same query is asked of different things: one SCM when computing a number, all the SCMs that share a graph in identification, all those compatible with the data when computing bounds. In the potential-outcomes framework, `Y_{X=1}` can also be taken as given, without an SCM.
+
+See [Pearl (2009)](https://doi.org/10.1017/CBO9780511803161), chapter 7, for the definitions.
+
 ## Building queries from objects
 
 ```python
@@ -141,7 +171,14 @@ QuerySyntaxError: Expected ')', found end of input (at position 17)
 - `sum_over(Z.equals("z"), of=...)` sums over the values of a variable, and `P(..., source="trial")` names a distribution.
 - `+`, `-`, `*` and `/` combine queries, expressions and numbers into an `Expression`, and `sum` works too. The result is always an `Expression`, even with a single term of weight 1. An empty `sum([])` is the integer `0`; wrap it as `Expression(())` if you need the empty expression. Each `+` copies the terms so far, so to combine many thousands of queries use `Expression(tuple((1, q) for q in queries))` instead of `sum`.
 
-## Identification formulas
+## Formulas containing binding-over-variable operators
+More complex output may require more complex terms. For instance, we may incur in results that combine several studies name the source of each term:
+
+```
+sum_{Z=z} P_{survey}(Z=z) * P_{trial}(Y=y | do(X=x), Z=z)
+```
+
+<!-- ## Identification formulas
 
 Identification algorithms such as ID, IDC, ID* and IDC* rewrite a causal query as a formula over distributions that can be estimated. ctfql is the common language on both sides of such an algorithm: a `Query` goes in and an `Expression` comes out. The algorithm itself, and the causal graph it needs, live in another library:
 
@@ -167,7 +204,7 @@ Results that combine several studies name the source of each term:
 
 ```
 sum_{Z=z} P_{survey}(Z=z) * P_{trial}(Y=y | do(X=x), Z=z)
-```
+``` -->
 
 ## The syntax tree
 
@@ -212,43 +249,59 @@ Query
 
 ## Writing an adapter
 
-To use `ctfql` in your library, convert its nodes into your own objects. A complete adapter fits in a few dozen lines:
+To use `ctfql` in your library, subclass `ctfql.Adapter`. It walks the tree and calls one method for each kind of node; you decide what each one becomes. Only `atom` and `query` are required:
 
 ```python
 import ctfql
 
 
-def to_mine(node):
-    if isinstance(node, ctfql.Query):
-        if node.source is not None:
-            raise NotImplementedError(f"Named distributions are not supported: {node.source}")
-        return MyQuery(
-            [formula(f) for f in node.atoms],
-            evidence=[formula(f) for f in node.evidence],
-        )
-    if isinstance(node, ctfql.Expression):
-        return sum(weight * to_mine(term) for weight, term in node.terms)
-    # Product, Ratio and Sum: convert them, or reject them if you only need linear combinations.
-    raise NotImplementedError(f"Not supported: {type(node).__name__}")
+class MyAdapter(ctfql.Adapter):
+    supports = {"nested"}
 
+    def __init__(self, scm):
+        super().__init__({v.name: v for v in scm.variables})  # names in queries -> your variables
 
-def formula(f):
-    if isinstance(f, ctfql.Atom):
-        return atom(f)
-    # And, Or and Not: convert them, or reject them if your library only handles conjunctions.
-    raise NotImplementedError(f"Logical expressions are not supported: {f}")
+    def check_value(self, variable, value):
+        if value not in self.variables[variable].domain:
+            raise ValueError(f"{variable} cannot be {value}")
 
+    def atom(self, atom):
+        return MyAtom(self.variables[atom.variable], atom.value, interventions(atom.subscript))
 
-def atom(a):
-    return MyAtom(a.variable, a.value, interventions(a.subscript))
+    def query(self, event, evidence, source):
+        return MyQuery(event, evidence)
+
+    def linear_combination(self, terms):  # optional
+        return sum(weight * query for weight, query in terms)
 
 
 def interventions(subscript):
     return {
-        a.variable: interventions(a.subscript) if isinstance(a, ctfql.Nested) else a.value
-        for a in subscript
+        i.variable: interventions(i.subscript) if isinstance(i, ctfql.Nested) else i.value
+        for i in subscript
     }
+
+
+MyAdapter(scm).convert(ctfql.parse("P(Y_{X=1}=1) - P(Y_{X=0}=1)"))
 ```
+
+**The adapter connects the query to the model.** It takes the model, such as an SCM, and matches the names in the query to the model's variables. ctfql never sees the model itself, only the names. A name that the model does not have raises `UnknownVariableError`, and `check_value` can reject values outside a variable's domain. Both are optional: without `variables`, names are not checked.
+
+**Whatever you do not support is rejected**, with an `UnsupportedError` (a `ValueError`) that names the feature and shows where it is. The whole query is checked before any of it is converted. There are two ways to support more:
+
+| To support | Do this |
+|---|---|
+| `or`, `not`, and `and` inside them | define `disjunction`, `negation`, `conjunction` |
+| weighted sums, `*`, `/` | define `linear_combination`, `product`, `ratio` |
+| `sum_{M=m}` | define `sum`, and add `"symbols"` to `supports` |
+| symbolic values (`X=x`) | add `"symbols"` to `supports` |
+| nested interventions (`Y_{M_{X=0}}`) | add `"nested"` to `supports` |
+| interventions in the evidence (`P(Y=1 \| do(X=1), Z=0)`) | add `"counterfactual_evidence"` to `supports` |
+| named distributions (`P_{trial}(...)`) | add `"sources"` to `supports` |
+
+The names in `supports` are for features that arrive inside an atom or a query, where code that does not expect them could ignore them and give a wrong answer.
+
+The class cannot check that your adapter gives each construct the meaning described in [What a query means](#what-a-query-means); that is up to you. An adapter can also compute numbers instead of building objects; `tests/test_adapter.py` has one that supports the whole language. Using the class is optional, since the tree can also be walked directly.
 
 ## Idea and misc
 The idea came from the need to write causal queries, in particular within Pearl's structural causal model framework ([Pearl, 2009](https://doi.org/10.1017/CBO9780511803161)). For now, it supports the following academic project, developed as part of a PhD program:

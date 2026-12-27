@@ -80,15 +80,27 @@ def test_known_formulas_keep_their_text(text):
         ("(P(A=1) - P(B=1))", ((1, A), (-1, B))),
         ("2 * (P(A=1) - P(B=1))", ((2, A), (-2, B))),
         ("P(C=1) - (P(A=1) - P(B=1))", ((1, C), (-1, A), (1, B))),
-        ("(P(A=1) + P(B=1)) * P(C=1)", ((1, Product((Expression(((1, A), (1, B))), C))),)),
+        (
+            "(P(A=1) + P(B=1)) * P(C=1)",
+            ((1, Product((Expression(((1, A), (1, B))), C))),),
+        ),
         # A sum runs to the end of its term, and weights leave it.
-        ("sum_{M=m} P(A=1) * P(B=1) + P(C=1)", ((1, Sum(OVER_M, Product((A, B)))), (1, C))),
-        ("sum_{M=m} (P(A=1) + P(B=1))", ((1, Sum(OVER_M, Expression(((1, A), (1, B))))),)),
+        (
+            "sum_{M=m} P(A=1) * P(B=1) + P(C=1)",
+            ((1, Sum(OVER_M, Product((A, B)))), (1, C)),
+        ),
+        (
+            "sum_{M=m} (P(A=1) + P(B=1))",
+            ((1, Sum(OVER_M, Expression(((1, A), (1, B))))),),
+        ),
         ("(sum_{M=m} P(A=1)) * P(B=1)", ((1, Product((B, Sum(OVER_M, A)))),)),
         ("sum_{M=m} P(A=1) / P(B=1)", ((1, Sum(OVER_M, Ratio(A, B))),)),
         ("2 * sum_{M=m} 3 * P(A=1)", ((6, Sum(OVER_M, A)),)),
         ("sum_{M=m} 1", ((1, Sum(OVER_M, ONE)),)),
-        ("P_{trial}(A=1) - P(A=1)", ((1, Query((Atom("A", 1),), source="trial")), (-1, A))),
+        (
+            "P_{trial}(A=1) - P(A=1)",
+            ((1, Query((Atom("A", 1),), source="trial")), (-1, A)),
+        ),
         ("P(A=1) * P(B=1) - P(B=1) * P(A=1)", ()),
     ],
 )
@@ -186,7 +198,10 @@ def test_no_algebra():
         (lambda: Ratio(A, 2), "must be a query"),
         (lambda: Sum((), A), "at least one binding"),
         (lambda: Sum((Assignment("M", 1),), A), "Assignments of a symbol"),
-        (lambda: Sum((Assignment("M", "m"), Assignment("X", "m")), A), "more than once"),
+        (
+            lambda: Sum((Assignment("M", "m"), Assignment("X", "m")), A),
+            "more than once",
+        ),
         (lambda: Query((Atom("Y", 1),), source=""), "Source"),
         (lambda: Expression(((1, Expression(((1, A), (1, B)))),)), "Each term"),
         (lambda: sum_over(of=A), "at least one binding"),
@@ -281,7 +296,12 @@ def test_random_expressions_round_trip():
 # ---------------------------------------------------------------------------
 
 # U is a hidden cause of X and Y. X affects Y only through M.
-NOISE = {"U": Fraction(1, 3), "Ux": Fraction(1, 4), "Um": Fraction(1, 5), "Uy": Fraction(2, 5)}
+NOISE = {
+    "U": Fraction(1, 3),
+    "Ux": Fraction(1, 4),
+    "Um": Fraction(1, 5),
+    "Uy": Fraction(2, 5),
+}
 MODEL = {
     "X": lambda v, u: u["U"] ^ u["Ux"],
     "M": lambda v, u: v["X"] ^ u["Um"],

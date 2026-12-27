@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__all__ = ["QuerySyntaxError"]
+__all__ = ["QuerySyntaxError", "UnknownVariableError", "UnsupportedError"]
 
 
 class QuerySyntaxError(ValueError):
@@ -28,3 +28,11 @@ class QuerySyntaxError(ValueError):
 
     def __reduce__(self):
         return (type(self), (self.message, self.text, self.position))
+
+
+class UnsupportedError(ValueError):
+    """Raised by an `Adapter` for a query that uses a feature the adapter does not support."""
+
+
+class UnknownVariableError(ValueError):
+    """Raised by an `Adapter` for a query that names a variable its model does not have."""

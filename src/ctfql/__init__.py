@@ -18,6 +18,7 @@ Python objects::
     True
 """
 
+from .adapter import Adapter
 from .ast import (
     And,
     Assignment,
@@ -38,13 +39,14 @@ from .ast import (
     Value,
 )
 from .builder import P, PotentialOutcome, Variable, sum_over, variables
-from .errors import QuerySyntaxError
+from .errors import QuerySyntaxError, UnknownVariableError, UnsupportedError
 from .formatter import format, tree
 from .parser import parse, parse_expression, parse_query
 
-__version__ = "0.6.0"
+__version__ = "0.6.5"
 
 __all__ = [
+    "Adapter",
     "And",
     "Assignment",
     "Atom",
@@ -64,6 +66,8 @@ __all__ = [
     "Ratio",
     "Sum",
     "Term",
+    "UnknownVariableError",
+    "UnsupportedError",
     "Value",
     "Variable",
     "format",

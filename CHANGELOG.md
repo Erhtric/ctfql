@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.5 (2026-12-27)
+
+- **Added:** `ctfql.Adapter`, an abstract base class for converting queries into the objects or numbers of
+  another library. Features that an adapter does not declare are rejected with the new
+  `ctfql.UnsupportedError`, so they cannot be ignored by mistake. Using it is optional.
+- **Added:** an adapter can be given the variables of a model, such as a structural causal model. Names that
+  the model does not have raise the new `ctfql.UnknownVariableError`, and `Adapter.check_value` can check
+  values against domains.
+- **Documented:** what each construct means in a structural causal model.
+
 ## 0.6.0 (2026-12-27)
 
 ctfql can now hold the formulas that identification algorithms (ID, IDC, ID*, IDC*, transportability)

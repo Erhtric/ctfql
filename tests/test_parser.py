@@ -42,7 +42,10 @@ Y0 = Query((Atom("Y", 1, sub(X=0)),))
         ("P(Y=1)", Query((Atom("Y", 1),))),
         ("P(Y_{X=1}=1, Y_{X=0}=0)", PNS),
         ("  P ( Y_{ X = 1 } = 1 ,Y_{X=0}=0 )  ", PNS),
-        ("P(Y_{X=1}=1 | X=0, Y=0)", Query((Atom("Y", 1, sub(X=1)),), (Atom("X", 0), Atom("Y", 0)))),
+        (
+            "P(Y_{X=1}=1 | X=0, Y=0)",
+            Query((Atom("Y", 1, sub(X=1)),), (Atom("X", 0), Atom("Y", 0))),
+        ),
         ("P(Y_{X=1, Z=2}=3)", Query((Atom("Y", 3, sub(X=1, Z=2)),))),
         (
             "P(Y_{X=0, M_{X=1}}=1)",
@@ -67,8 +70,14 @@ Y0 = Query((Atom("Y", 1, sub(X=0)),))
         ("P(P_{X=1}=1)", Query(atoms=(Atom("P", 1, sub(X=1)),))),
         ("P(Y=1 | do(X=1))", Y1),
         # do applies to the evidence too.
-        ("P(Y=1 | do(X=1), Z=0)", Query((Atom("Y", 1, sub(X=1)),), (Atom("Z", 0, sub(X=1)),))),
-        ("P(Y=1 | Z=0, do(X=1))", Query((Atom("Y", 1, sub(X=1)),), (Atom("Z", 0, sub(X=1)),))),
+        (
+            "P(Y=1 | do(X=1), Z=0)",
+            Query((Atom("Y", 1, sub(X=1)),), (Atom("Z", 0, sub(X=1)),)),
+        ),
+        (
+            "P(Y=1 | Z=0, do(X=1))",
+            Query((Atom("Y", 1, sub(X=1)),), (Atom("Z", 0, sub(X=1)),)),
+        ),
         (
             "P(Y=1, W=0 | do(X=1, Z=x))",
             Query((Atom("Y", 1, sub(X=1, Z="x")), Atom("W", 0, sub(X=1, Z="x")))),
@@ -123,7 +132,10 @@ A, B, C = Atom("A", 1), Atom("B", 1), Atom("C", 1)
         ("P(not=1)", Query((Atom("not", 1),))),
         ("P(not not=1)", Query((Not(Atom("not", 1)),))),
         ("P(not_{X=1}=not)", Query((Atom("not", "not", sub(X=1)),))),
-        ("P(or=or or and=and and `not`=1)", parse("P(`or`=`or` or (`and`=`and` and not=1))")),
+        (
+            "P(or=or or and=and and `not`=1)",
+            parse("P(`or`=`or` or (`and`=`and` and not=1))"),
+        ),
     ],
 )
 def test_parse_logical_expressions(text, expected):
@@ -149,10 +161,16 @@ def test_format_writes_only_needed_parentheses(text):
     "text, expected",
     [
         ("P(Y_{X=1}=1) - P(Y_{X=0}=1)", ((1, Y1), (-1, Y0))),
-        ("0.5 * P(Y_{X=1}=1) + 0.5 * P(Y_{X=0}=1)", ((Fraction(1, 2), Y1), (Fraction(1, 2), Y0))),
+        (
+            "0.5 * P(Y_{X=1}=1) + 0.5 * P(Y_{X=0}=1)",
+            ((Fraction(1, 2), Y1), (Fraction(1, 2), Y0)),
+        ),
         ("-2P(Y_{X=1}=1)", ((-2, Y1),)),
         ("+P(Y_{X=1}=1) + 1e-1 * P(Y_{X=0}=1)", ((1, Y1), (Fraction(1, 10), Y0))),
-        ("1/3 P(Y_{X=1}=1) - 0.5/2 * P(Y_{X=0}=1)", ((Fraction(1, 3), Y1), (Fraction(-1, 4), Y0))),
+        (
+            "1/3 P(Y_{X=1}=1) - 0.5/2 * P(Y_{X=0}=1)",
+            ((Fraction(1, 3), Y1), (Fraction(-1, 4), Y0)),
+        ),
         ("P(Y_{X=1}=1) + P(Y_{X=1}=1)", ((2, Y1),)),
         ("P(Y_{X=1}=1) - P(Y_{X=1}=1) + P(Y_{X=0}=1)", ((1, Y0),)),
         ("0.1 P(Y=1) + 0.2 P(Y=1) - 0.3 P(Y=1)", ()),
@@ -205,7 +223,10 @@ def test_parse_returns_most_specific_type():
         Expression(((0.1, PNS), (3.0, Y0))),
         Expression(((Fraction(1, 3), PNS), (Fraction(-22, 7), Y0))),
         Expression(()),
-        Query((Atom("Y", "y'", sub(X="x")),), (Atom("Y", "y", sub(X="x'")), Atom("X", "x'"))),
+        Query(
+            (Atom("Y", "y'", sub(X="x")),),
+            (Atom("Y", "y", sub(X="x'")), Atom("X", "x'")),
+        ),
         Query((Atom("Y", "my value", sub(X="1")),)),
         Expression(
             (
@@ -334,7 +355,11 @@ def test_tree_accepts_parts_and_rejects_other_objects():
         ("P(A=1 | B=1 and B=0)", 16, "given twice"),
         ("P(A=1 | B=1, C=1 and B=0)", 21, "given twice"),
         ("P(A=1 | (do(X=1)))", 9, "as a separate condition"),
-        ("P(A=1 | do(X=1), B=1 or not C_{X=0}=1)", 28, "cannot be combined with subscripts"),
+        (
+            "P(A=1 | do(X=1), B=1 or not C_{X=0}=1)",
+            28,
+            "cannot be combined with subscripts",
+        ),
     ],
 )
 def test_syntax_errors(text, position, message):
