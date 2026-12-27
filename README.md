@@ -43,9 +43,9 @@ By design the library has no dependencies. It runs on Python 3.10 or later. The 
 ## Install
 
 ```bash
-pip install "ctfql @ git+https://github.com/Erhtric/ctfql@v0.5.0"
+pip install "ctfql @ git+https://github.com/Erhtric/ctfql@v0.5.1"
 # or, with uv
-uv add "ctfql @ git+https://github.com/Erhtric/ctfql" --tag v0.5.0
+uv add "ctfql @ git+https://github.com/Erhtric/ctfql" --tag v0.5.1
 ```
 
 ## The language
@@ -79,6 +79,7 @@ Conventions:
 - **`do(...)`** is shorthand for subscripts. It may appear anywhere after `|` and applies to every atom of the query, evidence included: `P(Y=1 | do(X=1), Z=0)` is `P(Y_{X=1}=1 | Z_{X=1}=0)`, not `P(Y_{X=1}=1 | Z=0)`. The tree holds only the subscripts, so both spellings are equal and `format` writes the subscript form. It accepts plain assignments only and cannot be combined with atoms that already have a subscript. A variable can still be named `do`.
 - **Order** does not matter: subscripts, the atoms of a query and its evidence are sorted, so `P(Y=1, X=0)` and `P(X=0, Y=1)` are the same query. An expression keeps its terms in order of first appearance, but equality ignores that order.
 - **Nesting** is one level deep (`Y_{M_{X=0}}`, not `Y_{M_{W_{X=0}}}`).
+- **Limits** keep hostile text cheap: a number may have at most 4000 digits once its exponent is written out (`1e3000` is fine, `1e100000000` is an error), and parentheses and `not` may be nested at most 100 deep. Both raise `QuerySyntaxError`. Nodes built in Python are not limited, but very deep ones (about 250 levels) can exceed Python's recursion limit in `repr`, `copy`, `hash`, `format` and `tree`, and integers of more than 4300 digits cannot be written by `format`.
 
 ### Grammar
 
@@ -101,7 +102,7 @@ value          := INT | SYMBOL
 
 ### Errors
 
-Invalid text raises `ctfql.QuerySyntaxError`, a subclass of `ValueError`. Its message points at the offending character, and the error also carries `.text` and `.position`:
+Invalid text raises `ctfql.QuerySyntaxError`, a subclass of `ValueError`. Its message points at the offending character (on the offending line, for multi-line text), and the error also carries `.message`, `.text` and `.position`; it can be pickled:
 
 ```
 >>> ctfql.parse("P(Y_{X=1}=1 | X=0")
@@ -127,7 +128,7 @@ QuerySyntaxError: Expected ')', found end of input (at position 17)
 
 - A `Variable` is only a name. `equals` returns an `Atom`; `==` keeps its usual Python meaning.
 - `&`, `|` and `~` combine atoms into logical expressions. `|` is *or*; evidence goes in `given`, which takes one formula or several.
-- `+`, `-`, `*` and `/` combine queries into an `Expression`, and `sum` works too. The result is always an `Expression`, even with a single term of weight 1.
+- `+`, `-`, `*` and `/` combine queries into an `Expression`, and `sum` works too. The result is always an `Expression`, even with a single term of weight 1. An empty `sum([])` is the integer `0`; wrap it as `Expression(())` if you need the empty expression. Each `+` copies the terms so far, so to combine many thousands of queries use `Expression(tuple((1, q) for q in queries))` instead of `sum`.
 
 ## The syntax tree
 
@@ -148,7 +149,7 @@ All nodes are frozen, hashable dataclasses in `ctfql.ast`, and they validate the
 
 `Expression` accepts `int`, `float` and `Fraction` weights and stores them as `Fraction`; a float is read as the decimal it prints as, so `0.1` becomes `1/10`.
 
-`ctfql.format(node)` writes any `Query` or `Expression` back as text, and `parse(format(node)) == node` always holds. Weights are written as exact decimals when they have one (`0.25`) and as ratios otherwise (`1/3`).
+`ctfql.format(node)` writes any `Query` or `Expression` back as text, and `parse(format(node)) == node` holds for every node but one: an `Expression` with a single term of weight 1 is written like its `Query` (`P(Y=1)`), so it is read back as a `Query`. Weights are written as exact decimals when they have one (`0.25`) and as ratios otherwise (`1/3`).
 
 `ctfql.tree(node)` draws the structure of any node, which helps when checking how a query was read or when writing an adapter:
 
@@ -172,6 +173,7 @@ To use `ctfql` in your library, convert its nodes into your own objects. A compl
 ```python
 import ctfql
 
+
 def to_mine(node):
     if isinstance(node, ctfql.Query):
         return MyQuery(
@@ -182,14 +184,17 @@ def to_mine(node):
         return sum(weight * to_mine(query) for weight, query in node.terms)
     ...
 
+
 def formula(f):
     if isinstance(f, ctfql.Atom):
         return atom(f)
     # And, Or and Not: convert them, or reject them if your library only handles conjunctions.
     raise NotImplementedError(f"Logical expressions are not supported: {f}")
 
+
 def atom(a):
     return MyAtom(a.variable, a.value, interventions(a.subscript))
+
 
 def interventions(subscript):
     return {

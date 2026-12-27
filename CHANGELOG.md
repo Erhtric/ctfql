@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.5.1 (2026-12-27)
+
+Fixes for extreme and malformed input. Ordinary queries parse as before.
+
+- **Fixed:** a huge exponent (`1e100000000`) no longer hangs the parser. A number may have at most 4000
+  digits once its exponent is written out; anything larger raises `QuerySyntaxError`.
+- **Fixed:** deeply nested text raises `QuerySyntaxError` instead of `RecursionError`. Parentheses and
+  `not` may be nested at most 100 deep.
+- **Fixed:** `QuerySyntaxError` can be pickled and copied. It also has a new attribute, `.message`.
+- **Fixed:** only the digits 0-9 are accepted in numbers, as the grammar says.
+- **Fixed:** for multi-line text, an error shows the offending line with the caret in the right place, and
+  `tree` keeps names that contain newlines on one line.
+- **Faster:** `sum` of many queries, `format` of weights with huge denominators, and large subscripts.
+- **Changed:** adding `False` to a query raises `TypeError`; only the integer `0` is accepted.
+- **Documented:** `parse(format(node)) == node` does not hold for an `Expression` with a single term of
+  weight 1, which is read back as a `Query`. `parse_expression` reads it back unchanged.
+
 ## 0.5.0 (2026-12-26)
 
 **Adapters:** the entries of `Query.atoms` and `Query.evidence` can now be `And`, `Or` or

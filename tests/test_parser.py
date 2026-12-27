@@ -336,6 +336,113 @@ def test_syntax_error_is_a_value_error_with_pointer():
     assert lines[-1].index("^") - 2 == 11
 
 
+def test_zeros_before_an_exponent_do_not_count_as_size():
+    assert parse("1e00001 P(Y=1)") == parse("10 P(Y=1)")
+    assert parse("1e-00001 P(Y=1)") == parse("1/10 P(Y=1)")
+    assert parse("1e000000 P(Y=1)") == parse("P(Y=1)")
+    with pytest.raises(QuerySyntaxError, match="too large"):
+        parse("1e0000100000 P(Y=1)")
+
+
 def test_parse_query_rejects_expressions():
     with pytest.raises(QuerySyntaxError, match="parse_expression"):
         parse_query("P(Y=1) - P(Y=0)")
+
+
+# -- robustness against hostile input ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "1e100000000 P(Y=1)",
+        "1e-100000000 P(Y=1)",
+        "1e" + "9" * 5000 + " P(Y=1)",
+        "1" + "0" * 5000 + " P(Y=1)",
+        "1/" + "9" * 5000 + " P(Y=1)",
+        "P(Y=" + "1" * 5000 + ")",
+    ],
+)
+def test_oversized_numbers_are_syntax_errors(text):
+    with pytest.raises(QuerySyntaxError, match="Number too large"):
+        parse(text)
+
+
+def test_large_but_reasonable_numbers_still_work():
+    node = parse("1e3000 P(Y=1)")
+    assert parse(format(node)) == node
+    assert parse(f"P(Y={'1' * 3000})").atoms[0].value == int("1" * 3000)
+
+
+@pytest.mark.parametrize("opening", ["(", "not "])
+def test_deep_nesting_is_a_syntax_error(opening):
+    closing = ")" if opening == "(" else ""
+    text = "P(" + opening * 5000 + "Y=1" + closing * 5000 + ")"
+    with pytest.raises(QuerySyntaxError, match="nested more than"):
+        parse(text)
+    ok = "P(" + opening * 90 + "Y=1" + closing * 90 + ")"
+    assert parse(ok) is not None
+
+
+@pytest.mark.parametrize("text", ["P(Y=٣)", "P(Y=１)", "٣ P(Y=1)", "P(Y=1) + ٣ P(Y=0)"])
+def test_only_ascii_digits_are_numbers(text):
+    with pytest.raises(QuerySyntaxError, match="Unexpected character"):
+        parse(text)
+
+
+def test_syntax_error_survives_pickle_and_copy():
+    import copy
+    import pickle
+
+    with pytest.raises(QuerySyntaxError) as info:
+        parse("P(Y_{X=1}=1 | X=0")
+    for clone in (pickle.loads(pickle.dumps(info.value)), copy.copy(info.value)):
+        assert isinstance(clone, QuerySyntaxError)
+        assert (clone.message, clone.text, clone.position) == (
+            info.value.message,
+            info.value.text,
+            info.value.position,
+        )
+        assert str(clone) == str(info.value)
+
+
+def test_syntax_error_shows_only_the_offending_line():
+    text = "P(Y=1,\n  Z=@)"
+    with pytest.raises(QuerySyntaxError) as info:
+        parse(text)
+    lines = str(info.value).splitlines()
+    assert lines[-2] == "    Z=@)"
+    assert lines[-1].index("^") == lines[-2].index("@")
+    assert info.value.position == text.index("@")
+    assert info.value.text == text
+
+
+def test_tree_keeps_one_line_per_node_for_names_with_newlines():
+    drawing = tree(Query((Atom("a\nb", 1), Atom("c", 1))))
+    assert drawing.count("\n") == 3
+    assert "`a\\nb`" in drawing
+
+
+def test_expression_with_one_unit_term_is_written_like_its_query():
+    # The documented exception to parse(format(node)) == node.
+    query = parse("P(Y=1)")
+    expression = Expression(((Fraction(1), query),))
+    assert format(expression) == format(query)
+    assert parse(format(expression)) == query != expression
+
+
+@pytest.mark.parametrize(
+    "weight, text",
+    [
+        (Fraction(1, 8), "0.125"),
+        (Fraction(7, 40), "0.175"),
+        (Fraction(3, 1), "3"),
+        (Fraction(1, 3), "1/3"),
+        (Fraction(1, 6), "1/6"),
+        (Fraction(1, 3**5000), "1/" + str(3**5000)),
+        (Fraction(1, 2**300), "0." + str(5**300).rjust(300, "0")),
+    ],
+)
+def test_weights_are_written_as_exact_decimals_when_possible(weight, text):
+    query = parse("P(Y=1)")
+    assert format(Expression(((weight, query),))) == f"{text} * P(Y=1)"

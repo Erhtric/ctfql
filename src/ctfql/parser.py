@@ -55,6 +55,11 @@ from .errors import QuerySyntaxError
 
 __all__ = ["parse", "parse_query", "parse_expression"]
 
+# Bounds that keep hostile input cheap: a number may have at most this many digits once its
+# exponent is written out, and formulas may be nested at most this deep.
+_MAX_DIGITS = 4000
+_MAX_DEPTH = 100
+
 
 # ---------------------------------------------------------------------------
 # Tokenizer
@@ -72,7 +77,7 @@ class _Token:
 _TOKEN_RE = re.compile(
     r"""
     (?P<space>\s+)
-    | (?P<number>\d+(?:\.\d*)?(?:[eE][+-]?\d+)? | \.\d+(?:[eE][+-]?\d+)?)
+    | (?P<number>[0-9]+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)? | \.[0-9]+(?:[eE][+-]?[0-9]+)?)
     | (?P<quoted>`[^`]+`)
     | (?P<name>[A-Za-z][A-Za-z0-9]*'*)
     | (?P<op>[_{}(),|=+\-*/])
@@ -120,6 +125,7 @@ class _Parser:
         self.tokens = _tokenize(text)
         self.index = 0
         self.atoms: list[tuple[Atom, _Token]] = []  # atoms of the current query, with their start
+        self.depth = 0  # how deeply the formula being read is nested
 
     # -- token helpers -------------------------------------------------------
 
@@ -189,13 +195,23 @@ class _Parser:
                 "Expected a value (a non-negative integer or a symbol), "
                 f"found {self.describe(token)}"
             )
+        self.check_size(token)
         self.advance()
         return int(token.value)
+
+    def check_size(self, token: _Token) -> None:
+        """Reject numbers that are too large to handle cheaply."""
+        mantissa, _, exponent = token.value.lower().partition("e")
+        exponent = exponent.lstrip("+-").lstrip("0")  # 1e00001 is 1e1
+        too_long = len(exponent) > len(str(_MAX_DIGITS))  # also avoids int() on a huge string
+        if too_long or len(mantissa) + (int(exponent) if exponent else 0) > _MAX_DIGITS:
+            raise self.error(f"Number too large (more than {_MAX_DIGITS} digits)", token)
 
     def expect_number(self) -> Fraction:
         token = self.current
         if token.kind != "NUMBER":
             raise self.error(f"Expected a number, found {self.describe(token)}")
+        self.check_size(token)
         self.advance()
         return Fraction(token.value)
 
@@ -301,15 +317,21 @@ class _Parser:
         return And(tuple(operands)) if len(operands) > 1 else operands[0]
 
     def literal(self) -> Formula:
-        if self.at_not():
-            self.advance()
-            return Not(self.literal())
-        if self.at_op("("):
+        if not (self.at_not() or self.at_op("(")):
+            return self.atom()
+        if self.depth >= _MAX_DEPTH:
+            raise self.error(f"Formula nested more than {_MAX_DEPTH} levels deep")
+        self.depth += 1
+        try:
+            if self.at_not():
+                self.advance()
+                return Not(self.literal())
             self.advance()
             formula = self.formula()
             self.expect_op(")")
             return formula
-        return self.atom()
+        finally:
+            self.depth -= 1
 
     def do(self, assignments: list[Intervention]) -> None:
         """Parse `do(...)` and append its assignments to `assignments`."""

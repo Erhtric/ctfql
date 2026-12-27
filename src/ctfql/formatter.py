@@ -1,7 +1,8 @@
 """Write syntax-tree nodes as text.
 
 `format` writes the query language, with `parse(format(node)) == node` for every query and
-expression. `tree` draws the structure of a node, for people to read.
+expression, except that an `Expression` with a single term of weight 1 is written like its `Query`
+and so is read back as a `Query`. `tree` draws the structure of a node, for people to read.
 """
 
 from __future__ import annotations
@@ -96,7 +97,7 @@ def _describe(node: object) -> _Branch:
 
 
 def _draw(label: str, children: list[_Branch]) -> list[str]:
-    lines = [label]
+    lines = [label.replace("\r", "\\r").replace("\n", "\\n")]  # one line per node
     for i, child in enumerate(children):
         last = i == len(children) - 1
         first_line, *rest = _draw(*child)
@@ -173,10 +174,13 @@ def _number(value: Fraction) -> str:
     numerator, denominator = value.numerator, value.denominator
     if denominator == 1:
         return str(numerator)
-    digits = 0
-    while 10**digits % denominator and digits <= denominator.bit_length():
-        digits += 1
-    if 10**digits % denominator:
+    # Only denominators 2**a * 5**b have a finite decimal expansion, with max(a, b) digits.
+    twos = (denominator & -denominator).bit_length() - 1
+    rest, fives = denominator >> twos, 0
+    while rest % 5 == 0:
+        rest, fives = rest // 5, fives + 1
+    if rest != 1:
         return f"{numerator}/{denominator}"
+    digits = max(twos, fives)
     scaled = str(numerator * 10**digits // denominator).rjust(digits + 1, "0")
     return f"{scaled[:-digits]}.{scaled[-digits:]}"

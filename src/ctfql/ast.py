@@ -32,6 +32,7 @@ Every node validates itself on construction and raises `ValueError` if it is mal
 from __future__ import annotations
 
 import math
+from collections import Counter
 from dataclasses import dataclass
 from fractions import Fraction
 from numbers import Rational
@@ -82,7 +83,7 @@ def _check_subscript(subscript: tuple[Intervention, ...], what: str, nested: boo
     if not nested and any(isinstance(a, Nested) for a in subscript):
         raise ValueError("Only one level of nested interventions is supported")
     names = [a.variable for a in subscript]
-    duplicates = sorted({n for n in names if names.count(n) > 1})
+    duplicates = sorted(n for n, count in Counter(names).items() if count > 1)
     if duplicates:
         raise ValueError(f"{what} intervenes on {duplicates} more than once")
 
@@ -250,12 +251,19 @@ class _Linear:
     def __add__(self, other: Node) -> Expression:
         if not isinstance(other, _Linear):
             return NotImplemented
-        return Expression(self._terms() + other._terms())
+        # Both sides are already valid, so only the weights of repeated queries need adding. This
+        # keeps `sum` of many queries cheap: it skips the validation of every term at every step.
+        merged = {q: w for w, q in self._terms()}
+        for w, q in other._terms():
+            merged[q] = merged.get(q, Fraction(0)) + w
+        expression = object.__new__(Expression)
+        object.__setattr__(expression, "terms", tuple((w, q) for q, w in merged.items() if w != 0))
+        return expression
 
     def __radd__(self, other: object) -> Expression:
         # sum() starts from 0, the empty expression.
-        if isinstance(other, int) and other == 0:
-            return Expression(self._terms())
+        if isinstance(other, int) and not isinstance(other, bool) and other == 0:
+            return self if isinstance(self, Expression) else Expression(self._terms())
         return NotImplemented
 
     def __sub__(self, other: Node) -> Expression:

@@ -154,3 +154,32 @@ def test_linear_operators():
             bad()
     with pytest.raises(ZeroDivisionError):
         p / 0
+
+
+def test_sum_matches_repeated_addition_and_merges_weights():
+    queries = [Query((Atom("A", i % 3),)) for i in range(7)]
+    total = sum(queries)
+    assert total == Expression(tuple((1, q) for q in queries))
+    assert [w for w, _ in total.terms] == [3, 2, 2]
+    assert total - total == Expression(())
+    assert sum([]) == 0
+    assert sum([total]) == total
+    # cancelling terms disappear, and the originals are untouched
+    assert (queries[0] - queries[0] + queries[1]).terms == ((1, queries[1]),)
+    assert len(total.terms) == 3
+
+
+def test_adding_zero_is_only_for_the_integer_zero():
+    q = Query((Atom("A", 0),))
+    assert 0 + q == Expression(((1, q),))
+    with pytest.raises(TypeError):
+        1 + q
+    with pytest.raises(TypeError):
+        False + q
+
+
+def test_a_long_subscript_is_checked_quickly_and_duplicates_still_fail():
+    names = [f"V{i}" for i in range(5000)]
+    Atom("Y", 1, tuple(Assignment(n, 1) for n in names))
+    with pytest.raises(ValueError, match=r"V7"):
+        Atom("Y", 1, tuple(Assignment(n, 1) for n in names + ["V7"]))

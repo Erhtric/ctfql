@@ -37,7 +37,7 @@ from .errors import QuerySyntaxError
 from .formatter import format, tree
 from .parser import parse, parse_expression, parse_query
 
-__version__ = "0.5.0"
+__version__ = "0.5.1"
 
 __all__ = [
     "And",
