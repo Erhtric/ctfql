@@ -14,6 +14,28 @@ Atom(variable='Y', value=0, subscript=(Assignment(variable='X', value=0),))
 'P(Y_{X=0}=0, Y_{X=1}=1)'
 ```
 
+The same query can be built from Python objects, see [Building queries from objects](#building-queries-from-objects). For a guided tour, open the [tutorial notebook](examples/tutorial.ipynb).
+
+## Architecture
+
+Text and Python objects are two ways to build the same syntax tree. Everything else works on the tree:
+
+```
+text    ── parse ────┐                 ┌── format ──> text
+                     ├──> syntax tree ─┤
+objects ── builder ──┘                 └── adapter ─> your library
+```
+
+| Module | Role |
+|---|---|
+| `ctfql.ast` | the syntax tree: immutable nodes that validate and sort themselves |
+| `ctfql.parser` | text to tree: `parse`, `parse_query`, `parse_expression` |
+| `ctfql.builder` | objects to tree: `variables`, `Variable`, `P` |
+| `ctfql.formatter` | tree to text: `format` writes the query, `tree` draws its structure |
+| `ctfql.errors` | `QuerySyntaxError`, raised by the parser |
+
+`ast` depends on no other module; the parser, the builder and the formatter depend on it but not on each other. The adapter lives in the consuming library, along with everything that needs a model: domains and cardinalities, assumptions, logical simplification, identification and estimation.
+
 ## Dependencies
 
 By design the library has no dependencies. It runs on Python 3.10 or later. The syntax tree holds only strings, integers, fractions and tuples, so any causal-inference library can use it through a small adapter of its own; translating a query into the downstream task is that adapter's job.
@@ -21,9 +43,9 @@ By design the library has no dependencies. It runs on Python 3.10 or later. The 
 ## Install
 
 ```bash
-pip install "ctfql @ git+https://github.com/Erhtric/ctfql@v0.4.0"
+pip install "ctfql @ git+https://github.com/Erhtric/ctfql@v0.5.0"
 # or, with uv
-uv add "ctfql @ git+https://github.com/Erhtric/ctfql" --tag v0.4.0
+uv add "ctfql @ git+https://github.com/Erhtric/ctfql" --tag v0.5.0
 ```
 
 ## The language
@@ -36,6 +58,8 @@ uv add "ctfql @ git+https://github.com/Erhtric/ctfql" --tag v0.4.0
 | `P(Y_{X=1}=1 \| Y_{X=0}=0)` | counterfactual evidence | `Query` |
 | `P(Y=1 \| do(X=1))` | interventional; same as `P(Y_{X=1}=1)` | `Query` |
 | `P(Y_{X=x}=y \| X=x')` | symbolic values | `Query` |
+| `P(Y_{X=1}=1 or not Y_{X=0}=1)` | logical expression | `Query` |
+| `P(Y=1 \| X=0 or Z=1)` | logical expression in the evidence | `Query` |
 | `P(Y_{X=1}=1) - P(Y_{X=0}=1)` | linear combination (ACE) | `Expression` |
 | `P(Y=1 \| X=1) - P(Y=1 \| X=0)` | terms may have different evidence | `Expression` |
 | `0.5 * P(Y=1) + 1/3 P(Y=0)` | exact weights, with optional `*` | `Expression` |
@@ -50,7 +74,8 @@ Conventions:
 - **Names** are a letter followed by letters and digits. `_` starts a subscript, so a name that contains it (or any other character) must be written in backticks, e.g. `` `my_var` ``.
 - **Values** are non-negative integers or symbols. A variable with *d* values takes the values 0, …, *d*−1. A symbol is written like a name and may end in primes (`x`, `x'`, `y0''`); other symbols go in backticks. What a symbol stands for is up to the consuming library.
 - **Weights** are exact fractions. They can be integers, decimals, use an exponent (`1e-3`) or be a ratio (`1/3`). Repeated queries in an expression have their weights added, and terms that cancel are dropped; if every term cancels the result is the empty expression, written `0`.
-- **Evidence** can be factual (`X=0`) or counterfactual (`Y_{X=0}=0`), and each term of an expression has its own. Restrictions such as a shared denominator belong to the consuming library.
+- **Evidence** can be factual (`X=0`) or counterfactual (`Y_{X=0}=0`), and each term of an expression has its own. A variable with a given subscript may appear only once among the atoms of the evidence, except inside `or` and `not`. Restrictions such as a shared denominator belong to the consuming library.
+- **Logical expressions** use the words `and`, `or`, `not` and parentheses, before and after `|`. `not` binds tightest, then `and`, then `or`, then the comma: `P(A=1 or B=1, C=1)` is `P((A=1 or B=1) and C=1)`. At the top level `and` and the comma are the same. Expressions are kept as written, without logical simplification: `not not Y=1` is not `Y=1`. The words can still name variables and symbols.
 - **`do(...)`** is shorthand for subscripts. It may appear anywhere after `|` and applies to every atom of the query, evidence included: `P(Y=1 | do(X=1), Z=0)` is `P(Y_{X=1}=1 | Z_{X=1}=0)`, not `P(Y_{X=1}=1 | Z=0)`. The tree holds only the subscripts, so both spellings are equal and `format` writes the subscript form. It accepts plain assignments only and cannot be combined with atoms that already have a subscript. A variable can still be named `do`.
 - **Order** does not matter: subscripts, the atoms of a query and its evidence are sorted, so `P(Y=1, X=0)` and `P(X=0, Y=1)` are the same query. An expression keeps its terms in order of first appearance, but equality ignores that order.
 - **Nesting** is one level deep (`Y_{M_{X=0}}`, not `Y_{M_{W_{X=0}}}`).
@@ -61,8 +86,11 @@ Conventions:
 expression     := "0" | ["+" | "-"] term (("+" | "-") term)*
 term           := [weight ["*"]] query
 weight         := NUMBER ["/" NUMBER]
-query          := "P" "(" atom ("," atom)* ["|" condition ("," condition)*] ")"
-condition      := atom | do
+query          := "P" "(" formula ("," formula)* ["|" condition ("," condition)*] ")"
+condition      := formula | do
+formula        := conjunct ("or" conjunct)*
+conjunct       := literal ("and" literal)*
+literal        := "not" literal | "(" formula ")" | atom
 do             := "do" "(" NAME "=" value ("," NAME "=" value)* ")"
 atom           := NAME [subscript] "=" value
 subscript      := "_" "{" intervention ("," intervention)* "}"
@@ -82,6 +110,25 @@ QuerySyntaxError: Expected ')', found end of input (at position 17)
                    ^
 ```
 
+## Building queries from objects
+
+```python
+>>> from ctfql import P, format, variables
+>>> X, Y, M = variables("X", "Y", "M")
+>>> y1 = Y.subscript(X.equals(1)).equals(1)         # Y_{X=1}=1
+>>> y0 = Y.subscript(X.equals(0)).equals(1)         # Y_{X=0}=1
+>>> format(P(y1) - P(y0))
+'P(Y_{X=1}=1) - P(Y_{X=0}=1)'
+>>> format(P(y1 | ~y0, given=X.equals(0)))
+'P(Y_{X=1}=1 or not Y_{X=0}=1 | X=0)'
+>>> format(P(Y.subscript(M.subscript(X.equals(0))).equals(1)))
+'P(Y_{M_{X=0}}=1)'
+```
+
+- A `Variable` is only a name. `equals` returns an `Atom`; `==` keeps its usual Python meaning.
+- `&`, `|` and `~` combine atoms into logical expressions. `|` is *or*; evidence goes in `given`, which takes one formula or several.
+- `+`, `-`, `*` and `/` combine queries into an `Expression`, and `sum` works too. The result is always an `Expression`, even with a single term of weight 1.
+
 ## The syntax tree
 
 All nodes are frozen, hashable dataclasses in `ctfql.ast`, and they validate themselves when constructed. `Value` is `int | str`: an integer value or a symbol. `Intervention` is `Assignment | Nested`: a subscript entry either sets a variable to a value, or sets it to the value it would take under another (flat) intervention.
@@ -91,12 +138,32 @@ All nodes are frozen, hashable dataclasses in `ctfql.ast`, and they validate the
 | `Assignment` | `variable: str`, `value: Value` | `X=1`, `X=x` |
 | `Nested` | `variable: str`, `subscript: tuple[Assignment, ...]` | `M_{X=1}` in `Y_{M_{X=1}}` |
 | `Atom` | `variable: str`, `value: Value`, `subscript: tuple[Intervention, ...]` | `Y_{X=1}=1` |
-| `Query` | `atoms: tuple[Atom, ...]`, `evidence: tuple[Atom, ...]` | `P(Y_{X=1}=1 \| X=0)` |
+| `And` | `operands: tuple[Formula, ...]` | `X=0 and Z=1` inside `or` or `not` |
+| `Or` | `operands: tuple[Formula, ...]` | `X=0 or Z=1` |
+| `Not` | `operand: Formula` | `not X=0` |
+| `Query` | `atoms: tuple[Formula, ...]`, `evidence: tuple[Formula, ...]` | `P(Y_{X=1}=1 \| X=0)` |
 | `Expression` | `terms: tuple[tuple[Fraction, Query], ...]` | `P(…) - 0.5 * P(…)` |
+
+`Formula` is `Atom | And | Or | Not`. The entries of `atoms`, and those of `evidence`, are joined by *and*. They are all plain `Atom`s unless the query uses `or` or `not`, since a top-level `And` is split into its operands.
 
 `Expression` accepts `int`, `float` and `Fraction` weights and stores them as `Fraction`; a float is read as the decimal it prints as, so `0.1` becomes `1/10`.
 
 `ctfql.format(node)` writes any `Query` or `Expression` back as text, and `parse(format(node)) == node` always holds. Weights are written as exact decimals when they have one (`0.25`) and as ratios otherwise (`1/3`).
+
+`ctfql.tree(node)` draws the structure of any node, which helps when checking how a query was read or when writing an adapter:
+
+```
+>>> print(ctfql.tree(ctfql.parse("P(Y_{X=1}=1 or not Z=0 | X=0)")))
+Query
+├── atoms
+│   └── Or
+│       ├── Atom Y=1
+│       │   └── Assignment X=1
+│       └── Not
+│           └── Atom Z=0
+└── evidence
+    └── Atom X=0
+```
 
 ## Writing an adapter
 
@@ -108,12 +175,18 @@ import ctfql
 def to_mine(node):
     if isinstance(node, ctfql.Query):
         return MyQuery(
-            [atom(a) for a in node.atoms],
-            evidence=[atom(e) for e in node.evidence],
+            [formula(f) for f in node.atoms],
+            evidence=[formula(f) for f in node.evidence],
         )
     if isinstance(node, ctfql.Expression):
         return sum(weight * to_mine(query) for weight, query in node.terms)
     ...
+
+def formula(f):
+    if isinstance(f, ctfql.Atom):
+        return atom(f)
+    # And, Or and Not: convert them, or reject them if your library only handles conjunctions.
+    raise NotImplementedError(f"Logical expressions are not supported: {f}")
 
 def atom(a):
     return MyAtom(a.variable, a.value, interventions(a.subscript))

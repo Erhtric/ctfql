@@ -1,13 +1,30 @@
-"""Write syntax-tree nodes back as text. `parse(format(node)) == node` for every node."""
+"""Write syntax-tree nodes as text.
+
+`format` writes the query language, with `parse(format(node)) == node` for every query and
+expression. `tree` draws the structure of a node, for people to read.
+"""
 
 from __future__ import annotations
 
 import re
 from fractions import Fraction
 
-from .ast import Atom, Expression, Intervention, Nested, Node, Query, Value
+from .ast import (
+    And,
+    Assignment,
+    Atom,
+    Expression,
+    Formula,
+    Intervention,
+    Nested,
+    Node,
+    Not,
+    Or,
+    Query,
+    Value,
+)
 
-__all__ = ["format"]
+__all__ = ["format", "tree"]
 
 _BARE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9]*")
 _BARE_SYMBOL = re.compile(r"[A-Za-z][A-Za-z0-9]*'*")
@@ -28,6 +45,66 @@ def format(node: Node) -> str:
     raise TypeError(f"Cannot format object of type {type(node).__name__}")
 
 
+def tree(node: Node | Formula | Intervention) -> str:
+    """Draw the syntax tree of any node, one node per line.
+
+        >>> from ctfql import parse, tree
+        >>> print(tree(parse("P(Y_{X=1}=1 or not Z=0 | X=0)")))
+        Query
+        ├── atoms
+        │   └── Or
+        │       ├── Atom Y=1
+        │       │   └── Assignment X=1
+        │       └── Not
+        │           └── Atom Z=0
+        └── evidence
+            └── Atom X=0
+
+    Raises:
+        TypeError: For any object that is not a syntax-tree node.
+    """
+    return "\n".join(_draw(*_describe(node)))
+
+
+# A line of the drawing with the lines below it: a label and its children.
+_Branch = tuple[str, list]
+
+
+def _describe(node: object) -> _Branch:
+    if isinstance(node, Expression):
+        children = []
+        for weight, query in node.terms:
+            label, below = _describe(query)
+            sign = "-" if weight < 0 else ""
+            children.append((f"{sign}{_number(abs(weight))} * {label}", below))
+        return ("Expression" if children else "Expression (empty)", children)
+    if isinstance(node, Query):
+        parts = [("atoms", node.atoms), ("evidence", node.evidence)]
+        return ("Query", [(name, [_describe(f) for f in part]) for name, part in parts if part])
+    if isinstance(node, (And, Or)):
+        return (type(node).__name__, [_describe(f) for f in node.operands])
+    if isinstance(node, Not):
+        return ("Not", [_describe(node.operand)])
+    if isinstance(node, Atom):
+        label = f"Atom {_name(node.variable)}={_value(node.value)}"
+        return (label, [_describe(i) for i in node.subscript])
+    if isinstance(node, Nested):
+        return (f"Nested {_name(node.variable)}", [_describe(i) for i in node.subscript])
+    if isinstance(node, Assignment):
+        return (f"Assignment {_assignment(node)}", [])
+    raise TypeError(f"Cannot draw object of type {type(node).__name__}")
+
+
+def _draw(label: str, children: list[_Branch]) -> list[str]:
+    lines = [label]
+    for i, child in enumerate(children):
+        last = i == len(children) - 1
+        first_line, *rest = _draw(*child)
+        lines.append(("└── " if last else "├── ") + first_line)
+        lines += [("    " if last else "│   ") + line for line in rest]
+    return lines
+
+
 def _expression(expression: Expression) -> str:
     if not expression.terms:
         return "0"
@@ -44,11 +121,25 @@ def _expression(expression: Expression) -> str:
 
 
 def _query(query: Query) -> str:
-    gamma = ", ".join(_atom(a) for a in query.atoms)
+    gamma = ", ".join(_formula(f) for f in query.atoms)
     if not query.evidence:
         return f"P({gamma})"
-    delta = ", ".join(_atom(e) for e in query.evidence)
+    delta = ", ".join(_formula(f) for f in query.evidence)
     return f"P({gamma} | {delta})"
+
+
+# How tightly each operator binds; a formula needs parentheses inside a tighter one.
+_OR, _AND, _NOT = 1, 2, 3
+
+
+def _formula(formula: Formula, outer: int = 0) -> str:
+    if isinstance(formula, Atom):
+        return _atom(formula)
+    if isinstance(formula, Not):
+        return f"not {_formula(formula.operand, _NOT)}"
+    level, word = (_AND, " and ") if isinstance(formula, And) else (_OR, " or ")
+    text = word.join(_formula(f, level) for f in formula.operands)
+    return f"({text})" if level < outer else text
 
 
 def _atom(atom: Atom) -> str:

@@ -6,16 +6,20 @@ from fractions import Fraction
 import pytest
 
 from ctfql import (
+    And,
     Assignment,
     Atom,
     Expression,
     Nested,
+    Not,
+    Or,
     Query,
     QuerySyntaxError,
     format,
     parse,
     parse_expression,
     parse_query,
+    tree,
 )
 
 
@@ -60,7 +64,7 @@ Y0 = Query((Atom("Y", 1, sub(X=0)),))
             "P(Y_{X=1}=1 | Y_{X=0}=0, Y=0)",
             Query((Atom("Y", 1, sub(X=1)),), (Atom("Y", 0), Atom("Y", 0, sub(X=0)))),
         ),
-        ("P(P_{X=1}=1)", Query((Atom("P", 1, sub(X=1)),))),
+        ("P(P_{X=1}=1)", Query(atoms=(Atom("P", 1, sub(X=1)),))),
         ("P(Y=1 | do(X=1))", Y1),
         # do applies to the evidence too.
         ("P(Y=1 | do(X=1), Z=0)", Query((Atom("Y", 1, sub(X=1)),), (Atom("Z", 0, sub(X=1)),))),
@@ -81,6 +85,64 @@ Y0 = Query((Atom("Y", 1, sub(X=0)),))
 def test_parse_query(text, expected):
     assert parse_query(text) == expected
     assert parse(text) == expected
+
+
+A, B, C = Atom("A", 1), Atom("B", 1), Atom("C", 1)
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("P(A=1 or B=1)", Query((Or((A, B)),))),
+        ("P(not A=1)", Query((Not(A),))),
+        ("P(not not A=1)", Query((Not(Not(A)),))),
+        # Precedence: not, and, or, comma.
+        ("P(A=1 or B=1 and C=1)", Query((Or((A, And((B, C)))),))),
+        ("P((A=1 or B=1) and C=1)", Query((Or((A, B)), C))),
+        ("P(A=1 or B=1, C=1)", Query((Or((A, B)), C))),
+        ("P(not A=1 or B=1)", Query((Or((Not(A), B)),))),
+        ("P(not (A=1 or B=1))", Query((Not(Or((A, B))),))),
+        ("P(not (A=1 and B=1))", Query((Not(And((A, B))),))),
+        # A top-level "and" is the comma, and redundant parentheses leave no trace.
+        ("P(A=1 and B=1)", Query((A, B))),
+        ("P(((A=1)) and (B=1 and C=1))", Query((A, B, C))),
+        ("P(A=1 or (B=1 or C=1))", Query((Or((A, B, C)),))),
+        # Evidence.
+        ("P(A=1 | B=1 or not C=1)", Query((A,), (Or((B, Not(C))),))),
+        ("P(A=1 | B=1 and C=1)", Query((A,), (B, C))),
+        ("P(A=1 | B=0 or B=1)", Query((A,), (Or((Atom("B", 0), B)),))),
+        # do reaches every atom of a formula.
+        (
+            "P(A=1 or not B=1 | do(X=1), C=1 or B=1)",
+            Query(
+                (Or((Atom("A", 1, sub(X=1)), Not(Atom("B", 1, sub(X=1))))),),
+                (Or((Atom("B", 1, sub(X=1)), Atom("C", 1, sub(X=1)))),),
+            ),
+        ),
+        # and, or and not are still names wherever an operator cannot stand.
+        ("P(not=1)", Query((Atom("not", 1),))),
+        ("P(not not=1)", Query((Not(Atom("not", 1)),))),
+        ("P(not_{X=1}=not)", Query((Atom("not", "not", sub(X=1)),))),
+        ("P(or=or or and=and and `not`=1)", parse("P(`or`=`or` or (`and`=`and` and not=1))")),
+    ],
+)
+def test_parse_logical_expressions(text, expected):
+    assert parse(text) == expected
+    assert parse(format(expected)) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "P(A=1 or B=1 and C=1)",
+        "P((A=1 or B=1) and C=1 or D=1)",
+        "P(C=1, A=1 or B=1 | not (D=1 and E=1), F=1 or G=1)",
+        "P(not (A=1 or B=1))",
+    ],
+)
+def test_format_writes_only_needed_parentheses(text):
+    assert format(parse(text)).count("(") == text.count("(")
+    assert parse(format(parse(text))) == parse(text)
 
 
 @pytest.mark.parametrize(
@@ -174,6 +236,44 @@ def test_format_writes_empty_expression_as_zero_and_rejects_other_objects():
         format("P(Y=1)")
 
 
+def test_tree_draws_every_kind_of_node():
+    node = parse(
+        "P(Y_{X=1, M_{X=0}}=y' or not `my_var`=0 and Z=1 | X=0, Z=`a b`)"
+        " - 0.5 * P(Y=1) + 1/3 P(Y=0)"
+    )
+    assert tree(node).splitlines() == [
+        "Expression",
+        "├── 1 * Query",
+        "│   ├── atoms",
+        "│   │   └── Or",
+        "│   │       ├── Atom Y=y'",
+        "│   │       │   ├── Nested M",
+        "│   │       │   │   └── Assignment X=0",
+        "│   │       │   └── Assignment X=1",
+        "│   │       └── And",
+        "│   │           ├── Atom Z=1",
+        "│   │           └── Not",
+        "│   │               └── Atom `my_var`=0",
+        "│   └── evidence",
+        "│       ├── Atom X=0",
+        "│       └── Atom Z=`a b`",
+        "├── -0.5 * Query",
+        "│   └── atoms",
+        "│       └── Atom Y=1",
+        "└── 1/3 * Query",
+        "    └── atoms",
+        "        └── Atom Y=0",
+    ]
+
+
+def test_tree_accepts_parts_and_rejects_other_objects():
+    assert tree(Not(Atom("Y", 1))) == "Not\n└── Atom Y=1"
+    assert tree(Assignment("X", 1)) == "Assignment X=1"
+    assert tree(Expression(())) == "Expression (empty)"
+    with pytest.raises(TypeError):
+        tree("P(Y=1)")
+
+
 # ---------------------------------------------------------------------------
 # Errors point at the offending position
 # ---------------------------------------------------------------------------
@@ -209,6 +309,16 @@ def test_format_writes_empty_expression_as_zero_and_rejects_other_objects():
         ("P(Y=1 | do())", 11, "variable name"),
         ("P(Y=1 | do(X=1)", 15, "Expected ')'"),
         ("P(do(X=1))", 2, "only allowed after '|'"),
+        ("P(A=1 or)", 8, "variable name"),
+        ("P(A=1 or B=1", 12, "Expected ')'"),
+        ("P((A=1 or B=1)", 14, "Expected ')'"),
+        ("P(not)", 5, "variable name"),
+        ("P(A=1 B=1)", 6, "Expected ')'"),
+        ("P(A=1 `or` B=1)", 6, "Expected ')'"),
+        ("P(A=1 | B=1 and B=0)", 16, "given twice"),
+        ("P(A=1 | B=1, C=1 and B=0)", 21, "given twice"),
+        ("P(A=1 | (do(X=1)))", 9, "as a separate condition"),
+        ("P(A=1 | do(X=1), B=1 or not C_{X=0}=1)", 28, "cannot be combined with subscripts"),
     ],
 )
 def test_syntax_errors(text, position, message):

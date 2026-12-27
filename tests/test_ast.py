@@ -4,7 +4,7 @@ from fractions import Fraction
 
 import pytest
 
-from ctfql import Assignment, Atom, Expression, Nested, Query
+from ctfql import And, Assignment, Atom, Expression, Nested, Not, Or, Query
 
 
 def sub(**assignments):
@@ -34,6 +34,16 @@ def sub(**assignments):
             lambda: Query(
                 (Atom("Y", 1),), (Atom("X", 0, sub(Z=1, W=0)), Atom("X", 1, sub(W=0, Z=1)))
             ),
+            "more than once",
+        ),
+        (lambda: Or((Atom("Y", 1),)), "at least two"),
+        (lambda: And(()), "at least two"),
+        (lambda: And([Atom("Y", 1), Atom("X", 1)]), "tuple of formulas"),
+        (lambda: Or((Atom("Y", 1), "X=1")), "tuple of formulas"),
+        (lambda: Not("X=1"), "must be a formula"),
+        (lambda: Query(("Y=1",)), "tuples of formulas"),
+        (
+            lambda: Query((Atom("Y", 1),), (And((Atom("X", 0), Atom("X", 1))),)),
             "more than once",
         ),
         (lambda: Expression(((1.0, "P(Y=1)"),)), "(weight, Query)"),
@@ -108,3 +118,39 @@ def test_nodes_are_hashable_and_immutable():
     assert {q: 1}[Query((Atom("Y", 1, sub(X=1)),))] == 1
     with pytest.raises(AttributeError):
         q.atoms = ()
+
+
+def test_formulas_are_canonical():
+    a, b, c = Atom("A", 1), Atom("B", 1), Atom("C", 1)
+    assert Or((b, a)) == Or((a, b)) and hash(Or((b, a))) == hash(Or((a, b)))
+    assert Or((Or((c, a)), b)).operands == (a, b, c)
+    assert And((a, And((b, c)))).operands == (a, b, c)
+    assert Query((And((b, a)),)) == Query((a, b))
+    # Every kind of formula sorts next to every other.
+    mixed = (Or((a, b)), And((a, b)), Not(a), a, Not(Or((a, b))), Or((Not(a), b)))
+    assert Or(mixed) == Or(mixed[::-1])
+    # No logical simplification.
+    assert Not(Not(a)) != a and Or((a, a)).operands == (a, a)
+
+
+def test_logical_operators():
+    a, b, c = Atom("A", 1), Atom("B", 1), Atom("C", 1)
+    assert a & b == And((a, b))
+    assert a | ~b & c == Or((a, And((Not(b), c))))
+    for bad in (lambda: a & 1, lambda: a | "X=1", lambda: a | Query((b,))):
+        with pytest.raises(TypeError):
+            bad()
+
+
+def test_linear_operators():
+    p, q = Query((Atom("Y", 1),)), Query((Atom("Y", 0),))
+    assert p - q == Expression(((1, p), (-1, q)))
+    assert 0.1 * p + q / 3 == Expression(((Fraction(1, 10), p), (Fraction(1, 3), q)))
+    assert -(p - q) * 2 == Expression(((-2, p), (2, q)))
+    assert p - p == Expression(())
+    assert sum([p, q, p]) == Expression(((2, p), (1, q)))
+    for bad in (lambda: p + 1, lambda: 1 + p, lambda: p - 1, lambda: p * q, lambda: p / q):
+        with pytest.raises(TypeError):
+            bad()
+    with pytest.raises(ZeroDivisionError):
+        p / 0

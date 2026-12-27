@@ -10,14 +10,20 @@ library converts them into its own objects.
                             ))
     P(Y=1 | X=0)            Query((Atom("Y", 1),), evidence=(Atom("X", 0),))
     P(Y_{X=x}=y)            Query((Atom("Y", "y", (Assignment("X", "x"),)),))
+    P(Y=1 or not X=0)       Query((Or((Atom("Y", 1), Not(Atom("X", 0)))),))
     P(..) - 1/2 * P(..)     Expression(((Fraction(1), q1), (Fraction(-1, 2), q2)))
 
 A value is either a non-negative integer or a symbol (a string such as "x" or "x'"). A subscript
 holds interventions: an `Assignment` sets a variable to a value, a `Nested` sets it to the
 value it would take under another intervention.
 
-Nodes are canonical: subscripts, the atoms of a query and its evidence are sorted, so two
-nodes that differ only in the order of these parts are equal. An expression keeps its terms in
+The entries of a query and of its evidence are formulas: an `Atom`, or atoms combined with `And`,
+`Or` and `Not`. Formulas keep the structure they were written with; the only rewriting is that an
+`And` directly inside an `And` (or an `Or` inside an `Or`) is merged into it. In Python, `&`, `|`
+and `~` combine formulas, and `+`, `-`, `*` and `/` combine queries into expressions.
+
+Nodes are canonical: subscripts, operands, the entries of a query and its evidence are sorted, so
+two nodes that differ only in the order of these parts are equal. An expression keeps its terms in
 order of first appearance, but two expressions with the same terms compare equal.
 
 Every node validates itself on construction and raises `ValueError` if it is malformed.
@@ -35,6 +41,10 @@ __all__ = [
     "Nested",
     "Intervention",
     "Atom",
+    "And",
+    "Or",
+    "Not",
+    "Formula",
     "Query",
     "Expression",
     "Node",
@@ -137,8 +147,23 @@ Intervention = Assignment | Nested
 """One entry of a subscript."""
 
 
+class _Logical:
+    """The operators `&`, `|` and `~`, shared by every formula."""
+
+    __slots__ = ()
+
+    def __and__(self, other: Formula) -> And:
+        return And((self, other)) if isinstance(other, _Logical) else NotImplemented
+
+    def __or__(self, other: Formula) -> Or:
+        return Or((self, other)) if isinstance(other, _Logical) else NotImplemented
+
+    def __invert__(self) -> Not:
+        return Not(self)
+
+
 @dataclass(frozen=True, slots=True)
-class Atom:
+class Atom(_Logical):
     """An atomic proposition `Y_{subscript}=value`; with an empty subscript, `Y=value`."""
 
     variable: str
@@ -152,35 +177,141 @@ class Atom:
         object.__setattr__(self, "subscript", _sorted_subscript(self.subscript))
 
 
-@dataclass(frozen=True, slots=True)
-class Query:
-    """A conjunction of atoms with optional evidence: `P(atom, ... | atom, ...)`.
+def _operands(kind: type[And] | type[Or], operands: object) -> tuple[Formula, ...]:
+    """Check the operands of an `And` or `Or`, merge nested ones of the same kind, and sort."""
+    if not isinstance(operands, tuple) or not all(isinstance(f, _Logical) for f in operands):
+        raise ValueError(f"{kind.__name__} operands must be a tuple of formulas")
+    if len(operands) < 2:
+        raise ValueError(f"{kind.__name__} needs at least two operands")
+    return tuple(sorted(_merge(kind, operands), key=_formula_key))
 
-    Evidence atoms may be counterfactual (`P(Y_{X=1}=1 | Y_{X=0}=0)`). Each target (a variable
-    with its subscript) may appear in the evidence only once.
+
+def _merge(kind: type[And] | type[Or], formulas: tuple[Formula, ...]) -> tuple[Formula, ...]:
+    # Operands are already merged, so one level is enough.
+    return tuple(g for f in formulas for g in (f.operands if isinstance(f, kind) else (f,)))
+
+
+@dataclass(frozen=True, slots=True)
+class And(_Logical):
+    """A conjunction inside a formula: `X=0 and Z=1`."""
+
+    operands: tuple[Formula, ...]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "operands", _operands(And, self.operands))
+
+
+@dataclass(frozen=True, slots=True)
+class Or(_Logical):
+    """A disjunction: `X=0 or Z=1`."""
+
+    operands: tuple[Formula, ...]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "operands", _operands(Or, self.operands))
+
+
+@dataclass(frozen=True, slots=True)
+class Not(_Logical):
+    """A negation: `not X=0`."""
+
+    operand: Formula
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.operand, _Logical):
+            raise ValueError(f"The operand of Not must be a formula, got {self.operand!r}")
+
+
+Formula = Atom | And | Or | Not
+"""An event: an atom, or atoms combined with `And`, `Or` and `Not`."""
+
+
+def _formula_key(formula: Formula) -> tuple:
+    # The leading number keeps keys of different kinds from being compared any further.
+    if isinstance(formula, Atom):
+        return (0, _atom_key(formula))
+    if isinstance(formula, Not):
+        return (1, _formula_key(formula.operand))
+    kind = 2 if isinstance(formula, And) else 3
+    return (kind, tuple(_formula_key(f) for f in formula.operands))
+
+
+class _Linear:
+    """The operators `+`, `-`, `*` and `/`, shared by `Query` and `Expression`."""
+
+    __slots__ = ()
+
+    def _terms(self) -> tuple[tuple[Fraction, Query], ...]:
+        return self.terms if isinstance(self, Expression) else ((Fraction(1), self),)
+
+    def _scaled(self, weight: Fraction) -> Expression:
+        return Expression(tuple((weight * w, q) for w, q in self._terms()))
+
+    def __add__(self, other: Node) -> Expression:
+        if not isinstance(other, _Linear):
+            return NotImplemented
+        return Expression(self._terms() + other._terms())
+
+    def __radd__(self, other: object) -> Expression:
+        # sum() starts from 0, the empty expression.
+        if isinstance(other, int) and other == 0:
+            return Expression(self._terms())
+        return NotImplemented
+
+    def __sub__(self, other: Node) -> Expression:
+        return self + -other if isinstance(other, _Linear) else NotImplemented
+
+    def __neg__(self) -> Expression:
+        return self._scaled(Fraction(-1))
+
+    def __mul__(self, weight: float | Fraction) -> Expression:
+        if not isinstance(weight, (Rational, float)):
+            return NotImplemented
+        return self._scaled(_weight(weight))
+
+    __rmul__ = __mul__
+
+    def __truediv__(self, divisor: float | Fraction) -> Expression:
+        if not isinstance(divisor, (Rational, float)):
+            return NotImplemented
+        return self._scaled(1 / _weight(divisor))
+
+
+@dataclass(frozen=True, slots=True)
+class Query(_Linear):
+    """A conjunction of formulas with optional evidence: `P(formula, ... | formula, ...)`.
+
+    The entries of `atoms` and `evidence` are plain `Atom`s unless the query uses `or` or `not`. A
+    top-level `And` is split into its operands, so `P(A and B)` equals `P(A, B)`.
+
+    Evidence may be counterfactual (`P(Y_{X=1}=1 | Y_{X=0}=0)`). Each target (a variable with its
+    subscript) may appear only once among the plain atoms of the evidence.
     """
 
-    atoms: tuple[Atom, ...]
-    evidence: tuple[Atom, ...] = ()
+    atoms: tuple[Formula, ...]
+    evidence: tuple[Formula, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.atoms, tuple) or not self.atoms:
             raise ValueError("A query needs at least one atom")
         if not isinstance(self.evidence, tuple) or not all(
-            isinstance(a, Atom) for a in self.atoms + self.evidence
+            isinstance(f, _Logical) for f in self.atoms + self.evidence
         ):
-            raise ValueError("Query atoms and evidence must be tuples of Atom")
+            raise ValueError("Query atoms and evidence must be tuples of formulas")
+        atoms, evidence = _merge(And, self.atoms), _merge(And, self.evidence)
         seen: set[tuple[str, tuple[Intervention, ...]]] = set()
         repeated: set[str] = set()
-        for e in self.evidence:
+        for e in evidence:
+            if not isinstance(e, Atom):
+                continue
             target = (e.variable, e.subscript)  # subscripts are already sorted
             if target in seen:
                 repeated.add(e.variable)
             seen.add(target)
         if repeated:
             raise ValueError(f"Evidence on {sorted(repeated)} given more than once")
-        object.__setattr__(self, "atoms", tuple(sorted(self.atoms, key=_atom_key)))
-        object.__setattr__(self, "evidence", tuple(sorted(self.evidence, key=_atom_key)))
+        object.__setattr__(self, "atoms", tuple(sorted(atoms, key=_formula_key)))
+        object.__setattr__(self, "evidence", tuple(sorted(evidence, key=_formula_key)))
 
 
 def _weight(weight: object) -> Fraction:
@@ -193,7 +324,7 @@ def _weight(weight: object) -> Fraction:
 
 
 @dataclass(frozen=True, slots=True, eq=False)
-class Expression:
+class Expression(_Linear):
     """A linear combination of queries: `w_1 * P(...) + w_2 * P(...) + ...`.
 
     Weights are exact `Fraction`s; ints, floats and fractions are accepted, and a float is read as

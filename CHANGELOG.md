@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.0 (2026-12-26)
+
+**Adapters:** the entries of `Query.atoms` and `Query.evidence` can now be `And`, `Or` or
+`Not` as well as `Atom`, and an adapter must convert or reject them. Queries without `or` and `not` give the same tree as before.
+
+- **Added:** logical expressions, `P(Y_{X=1}=1 or not Y_{X=0}=1 | X=0 or Z=1)`, with the nodes `And`,
+  `Or` and `Not` and the type `ctfql.Formula`. A top-level `and` is the same as the comma. `and`, `or`
+  and `not` can still be used as names.
+- **Added:** a builder for composing queries from Python objects: `variables`, `Variable`,
+  `PotentialOutcome` and `P`.
+- **Added:** operators on nodes: `&`, `|`, `~` on formulas and `+`, `-`, `*`, `/` on `Query` and
+  `Expression`.
+- **Added:** `tree(node)`, which draws the syntax tree of any node as text.
+- **Fixed:** `ctfql.__version__` reported 0.3.1 in the 0.4.0 release.
+
 ## 0.4.0 (2026-12-26)
 
 - **Added:** the `do` operator, `P(Y=1 | do(X=1), Z=0)`. It is shorthand that the parser rewrites into

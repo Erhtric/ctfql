@@ -5,8 +5,11 @@ Grammar (whitespace is ignored)::
     expression     := "0" | ["+" | "-"] term (("+" | "-") term)*
     term           := [weight ["*"]] query
     weight         := NUMBER ["/" NUMBER]
-    query          := "P" "(" atom ("," atom)* ["|" condition ("," condition)*] ")"
-    condition      := atom | do
+    query          := "P" "(" formula ("," formula)* ["|" condition ("," condition)*] ")"
+    condition      := formula | do
+    formula        := conjunct ("or" conjunct)*
+    conjunct       := literal ("and" literal)*
+    literal        := "not" literal | "(" formula ")" | atom
     do             := "do" "(" NAME "=" value ("," NAME "=" value)* ")"
     atom           := NAME [subscript] "=" value
     subscript      := "_" "{" intervention ("," intervention)* "}"
@@ -19,6 +22,10 @@ backticks (`my_var`). "_" starts a subscript, so it cannot be part of a bare nam
 written like a NAME but may end in primes (x, x', y0''). INT is a non-negative integer; NUMBER
 (a weight) may also be a decimal or use an exponent. "0" alone is the empty expression.
 
+"not" binds tighter than "and", "and" tighter than "or", and the comma, which also means "and", is
+the loosest. The three words are still usable as names: "and" and "or" are operators only after a
+complete formula, and "not" is a name when "=" or "_" follows it.
+
 do(...) is shorthand: its assignments become the subscript of every atom of the query, evidence
 included, so P(Y=1 | do(X=1), Z=0) is P(Y_{X=1}=1 | Z_{X=1}=0). A bare "do" is a keyword only when
 "(" follows it.
@@ -30,7 +37,20 @@ import re
 from dataclasses import dataclass
 from fractions import Fraction
 
-from .ast import Assignment, Atom, Expression, Intervention, Nested, Node, Query, Value
+from .ast import (
+    And,
+    Assignment,
+    Atom,
+    Expression,
+    Formula,
+    Intervention,
+    Nested,
+    Node,
+    Not,
+    Or,
+    Query,
+    Value,
+)
 from .errors import QuerySyntaxError
 
 __all__ = ["parse", "parse_query", "parse_expression"]
@@ -82,6 +102,15 @@ def _tokenize(text: str) -> list[_Token]:
     return tokens
 
 
+def _intervene(formula: Formula, subscript: tuple[Intervention, ...]) -> Formula:
+    """Give every atom of a formula the same subscript."""
+    if isinstance(formula, Atom):
+        return Atom(formula.variable, formula.value, subscript)
+    if isinstance(formula, Not):
+        return Not(_intervene(formula.operand, subscript))
+    return type(formula)(tuple(_intervene(f, subscript) for f in formula.operands))
+
+
 # ---------------------------------------------------------------------------
 # Parser: explicit methods for the grammar (1 method 1 rule)
 # ---------------------------------------------------------------------------
@@ -90,6 +119,7 @@ class _Parser:
         self.text = text
         self.tokens = _tokenize(text)
         self.index = 0
+        self.atoms: list[tuple[Atom, _Token]] = []  # atoms of the current query, with their start
 
     # -- token helpers -------------------------------------------------------
 
@@ -120,6 +150,15 @@ class _Parser:
             and following.kind == "OP"
             and following.value == "("
         )
+
+    def at_word(self, word: str) -> bool:
+        token = self.current
+        return token.kind == "NAME" and token.value == word and not token.quoted
+
+    def at_not(self) -> bool:
+        following = self.peek()
+        is_name = following.kind == "OP" and following.value in ("=", "_")
+        return self.at_word("not") and not is_name
 
     def advance(self) -> _Token:
         token = self.current
@@ -204,13 +243,13 @@ class _Parser:
             raise self.error(f"Expected a query 'P(...)', found {self.describe(token)}")
         self.advance()
         self.expect_op("(")
-        starts = [self.current]  # the first token of every atom, then of every evidence atom
-        atoms = [self.atom()]
+        self.atoms = []
+        event = [self.formula()]
         while self.at_op(","):
             self.advance()
-            starts.append(self.current)
-            atoms.append(self.atom())
-        evidence: list[Atom] = []
+            event.append(self.formula())
+        evidence: list[Formula] = []
+        targets: set[tuple[str, tuple[Intervention, ...]]] = set()
         done: list[Intervention] = []  # the assignments of every do(...)
         if self.at_op("|"):
             self.advance()
@@ -218,28 +257,59 @@ class _Parser:
                 if self.at_do():
                     self.do(done)
                 else:
-                    start = self.current
-                    atom = self.atom()
-                    target = (atom.variable, atom.subscript)
-                    if any((e.variable, e.subscript) == target for e in evidence):
-                        raise self.error(f"Evidence on {atom.variable!r} given twice", start)
-                    starts.append(start)
-                    evidence.append(atom)
+                    first = len(self.atoms)
+                    formula = self.formula()
+                    evidence.append(formula)
+                    # Only plain atoms must be unique: "X=0 or X=1" is valid evidence.
+                    parts = formula.operands if isinstance(formula, And) else (formula,)
+                    plain = {id(f) for f in parts}
+                    for atom, start in self.atoms[first:]:
+                        if id(atom) not in plain:
+                            continue
+                        target = (atom.variable, atom.subscript)
+                        if target in targets:
+                            raise self.error(f"Evidence on {atom.variable!r} given twice", start)
+                        targets.add(target)
                 if not self.at_op(","):
                     break
                 self.advance()
         self.expect_op(")")
         if done:
-            for atom, start in zip(atoms + evidence, starts, strict=True):
+            for atom, start in self.atoms:
                 if atom.subscript:
                     raise self.error(
                         "do(...) cannot be combined with subscripts: "
                         "write the interventions as subscripts, e.g. Y_{X=1}",
                         start,
                     )
-            atoms = [Atom(a.variable, a.value, tuple(done)) for a in atoms]
-            evidence = [Atom(e.variable, e.value, tuple(done)) for e in evidence]
-        return Query(tuple(atoms), tuple(evidence))
+            event = [_intervene(f, tuple(done)) for f in event]
+            evidence = [_intervene(f, tuple(done)) for f in evidence]
+        return Query(tuple(event), tuple(evidence))
+
+    def formula(self) -> Formula:
+        operands = [self.conjunct()]
+        while self.at_word("or"):
+            self.advance()
+            operands.append(self.conjunct())
+        return Or(tuple(operands)) if len(operands) > 1 else operands[0]
+
+    def conjunct(self) -> Formula:
+        operands = [self.literal()]
+        while self.at_word("and"):
+            self.advance()
+            operands.append(self.literal())
+        return And(tuple(operands)) if len(operands) > 1 else operands[0]
+
+    def literal(self) -> Formula:
+        if self.at_not():
+            self.advance()
+            return Not(self.literal())
+        if self.at_op("("):
+            self.advance()
+            formula = self.formula()
+            self.expect_op(")")
+            return formula
+        return self.atom()
 
     def do(self, assignments: list[Intervention]) -> None:
         """Parse `do(...)` and append its assignments to `assignments`."""
@@ -250,11 +320,14 @@ class _Parser:
 
     def atom(self) -> Atom:
         if self.at_do():
-            raise self.error("do(...) is only allowed after '|'")
+            raise self.error("do(...) is only allowed after '|', as a separate condition")
+        start = self.current
         variable = self.expect_name()
         subscript = self.subscript(nested_error=None) if self.at_op("_") else ()
         self.expect_op("=")
-        return Atom(variable, self.expect_value(), subscript)
+        atom = Atom(variable, self.expect_value(), subscript)
+        self.atoms.append((atom, start))
+        return atom
 
     def subscript(self, nested_error: str | None) -> tuple[Intervention, ...]:
         """Parse `_{...}`. Nesting is allowed when `nested_error` is None, else it is the error."""
