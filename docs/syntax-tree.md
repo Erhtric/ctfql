@@ -5,9 +5,9 @@
 Text and Python objects are two ways to build the same syntax tree. Everything else works on the tree:
 
 ```
-text    ── parse ────┐                 ┌── format ──> text
-                     ├──> syntax tree ─┤
-objects ── builder ──┘                 └── adapter ─> your library
+text    ── parse ────┐                 ┌── format ────> text
+                     ├──> syntax tree ─┼── to_latex ──> LaTeX
+objects ── builder ──┘                 └── adapter ───> your library
 ```
 
 | Module | Role |
@@ -18,13 +18,13 @@ objects ── builder ──┘                 └── adapter ─> your lib
 | `ctfql.formatter` | tree to text: `format` writes the query, `tree` draws its structure |
 | `ctfql.tex` | tree to LaTeX: `to_latex` |
 | `ctfql.adapter` | tree to your library: the base class `Adapter` |
-| `ctfql.errors` | `QuerySyntaxError`, raised by the parser, and `UnsupportedError`, raised by adapters |
+| `ctfql.errors` | `QuerySyntaxError`, raised by the parser; `UnsupportedError` and `UnknownVariableError`, raised by adapters |
 
-`ast` depends on no other module; the parser, the builder and the formatter depend on it but not on each other. `Adapter` only defines the contract: the adapter itself lives in the consuming library, along with everything that needs a model: domains and cardinalities, assumptions, logical simplification, identification and estimation.
+`ast` depends on no other module; the parser, the builder, the formatter and `tex` depend on it but not on each other. `Adapter` only defines the contract: the adapter itself lives in the consuming library, along with everything that needs a model: domains and cardinalities, assumptions, logical simplification, identification and estimation.
 
 ## Nodes
 
-All nodes are frozen, hashable dataclasses in `ctfql.ast`, and they validate themselves when constructed. `Value` is `int | str`: an integer value or a symbol. `Intervention` is `Assignment | Nested`: a subscript entry either sets a variable to a value, or sets it to the value it would take under another (flat) intervention.
+All nodes are frozen, hashable dataclasses in `ctfql.ast`, and they validate themselves when constructed. `Value` is `int | str | Category`: a number, a symbol, or a word such as `"low"`, stored as `Category("low")`. `Intervention` is `Assignment | Nested`: a subscript entry either sets a variable to a value, or sets it to the value it would take under another (flat) intervention.
 
 | Node | Fields | Example |
 |---|---|---|
@@ -41,8 +41,6 @@ All nodes are frozen, hashable dataclasses in `ctfql.ast`, and they validate the
 | `Ratio` | `numerator: Factor`, `denominator: Factor` | `P(…) / P(…)` |
 | `Sum` | `bindings: tuple[Assignment, ...]`, `body: Factor` | `sum_{M=m} P(…)` |
 | `Expression` | `terms: tuple[tuple[Fraction, Term], ...]` | `P(…) - 0.5 * P(…)` |
-
-`Value` is `int | str | Category`: a number, a symbol, or a word such as `"low"`, stored as `Category("low")`.
 
 A `Comparison` between two outcomes uses only `<`, `<=` and `=`; the others are turned around. An equality with a value is an `Atom`, and `!=` is a `Not`.
 

@@ -55,6 +55,17 @@ MyAdapter(scm).convert(ctfql.parse("P(Y_{X=1}=1) - P(Y_{X=0}=1)"))
 | interventions in the evidence (`P(Y=1 \| do(X=1), Z=0)`) | add `"counterfactual_evidence"` to `supports` |
 | named distributions (`P_{trial}(...)`) | add `"sources"` to `supports` |
 
+Most methods receive parts that are already converted: `disjunction` gets a list of whatever your `atom` returns, and `ratio` two of whatever your `query` returns. Four methods receive a part of the tree instead:
+
+| Method | Receives |
+|---|---|
+| `atom` | an `Atom`, with `variable`, `value` and `subscript` |
+| `free_variable` | a `PotentialOutcome`, with `variable` and `interventions` |
+| `comparison` | a `Comparison`, with `left`, `operator` and `right`. `left` is a `PotentialOutcome`; `right` is another one, or a value |
+| `sum` | the bindings, as `Assignment`s, and the body, to convert with `self.convert(body)`, once for each value if you compute numbers |
+
+[The syntax tree](syntax-tree.md) describes these nodes. To support comparisons only with values, raise a `ValueError` when `right` is a `PotentialOutcome`.
+
 The names in `supports` are for features that arrive inside an atom or a query, where code that does not expect them could ignore them and give a wrong answer.
 
-The class cannot check that your adapter gives each construct the meaning described in [What a query means](meaning.md); that is up to you. An adapter can also compute numbers instead of building objects; [`tests/test_adapter.py`](../tests/test_adapter.py) has one that supports the whole language. Using the class is optional, since the tree can also be walked directly.
+The class cannot check that your adapter gives each construct the meaning described in [What a query means](meaning.md); that is up to you. An adapter can also compute numbers instead of building objects: the [tutorial](../examples/tutorial.ipynb) builds one step by step, and [`tests/test_adapter.py`](../tests/test_adapter.py) has another that supports the whole language. Using the class is optional, since the tree can also be walked directly.

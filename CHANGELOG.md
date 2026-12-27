@@ -3,8 +3,8 @@
 ## 0.6.6 (2026-12-27)
 
 **Adapters:** a formula can now be a `Comparison`, a value can be a `Category`, and an entry of a query can
-be a `PotentialOutcome` without a value. Subclasses of `ctfql.Adapter` reject all three until they support them. Code that walks the tree itself must handle or reject
-them. Existing queries give the same tree as before.
+be a `PotentialOutcome` without a value. Subclasses of `ctfql.Adapter` reject all three until they support them. Code
+that walks the tree itself must handle or reject them. Existing queries give the same tree as before.
 
 - **Added:** variables without a value, for whole distributions: `P(Y | X)`. They are stored as
   `PotentialOutcome` nodes, and adapters support them with `Adapter.free_variable`. As a result `P(Y)`,

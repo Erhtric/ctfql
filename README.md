@@ -25,7 +25,7 @@ Say X is a treatment (1 = treated, 0 = not) and Y is recovery (1 = recovered, 0 
 | How likely is it among treated people? | `P(Y=1 \| X=1)` |
 | How likely would it be if everyone were treated? | `P(Y=1 \| do(X=1))` |
 | How much does the treatment help on average? | `P(Y=1 \| do(X=1)) - P(Y=1 \| do(X=0))` |
-| Someone was not treated and did not recover. Would they have recovered with the treatment? | `P(Y_{X=1}=1 \| X=0, Y=0)` |
+| Among people who were not treated and did not recover, how many would have recovered with the treatment? | `P(Y_{X=1}=1 \| X=0, Y=0)` |
 | How many people recover only if treated? | `P(Y_{X=1}=1, Y_{X=0}=0)` |
 | How many people do better with the treatment than without? | `P(Y_{X=1} > Y_{X=0})` |
 
