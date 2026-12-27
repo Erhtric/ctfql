@@ -4,7 +4,7 @@ from fractions import Fraction
 
 import pytest
 
-from ctfql import And, Assignment, Atom, Expression, Nested, Not, Or, Query
+from ctfql import And, Assignment, Atom, Expression, Nested, Not, Or, Product, Query
 
 
 def sub(**assignments):
@@ -149,7 +149,13 @@ def test_linear_operators():
     assert -(p - q) * 2 == Expression(((-2, p), (2, q)))
     assert p - p == Expression(())
     assert sum([p, q, p]) == Expression(((2, p), (1, q)))
-    for bad in (lambda: p + 1, lambda: 1 + p, lambda: p - 1, lambda: p * q, lambda: p / q):
+    for bad in (
+        lambda: p + "1",
+        lambda: None + p,
+        lambda: p - None,
+        lambda: p * "q",
+        lambda: "p" / q,
+    ):
         with pytest.raises(TypeError):
             bad()
     with pytest.raises(ZeroDivisionError):
@@ -169,13 +175,15 @@ def test_sum_matches_repeated_addition_and_merges_weights():
     assert len(total.terms) == 3
 
 
-def test_adding_zero_is_only_for_the_integer_zero():
+def test_adding_numbers():
     q = Query((Atom("A", 0),))
-    assert 0 + q == Expression(((1, q),))
-    with pytest.raises(TypeError):
-        1 + q
-    with pytest.raises(TypeError):
-        False + q
+    one = Product(())
+    assert 0 + q == 0.0 + q == Expression(((1, q),))
+    assert 1 - q == Expression(((1, one), (-1, q)))
+    assert q + Fraction(1, 2) - 1 == Expression(((1, q), (Fraction(-1, 2), one)))
+    for bad in (lambda: False + q, lambda: q + True, lambda: "0" + q, lambda: None + q):
+        with pytest.raises(TypeError):
+            bad()
 
 
 def test_a_long_subscript_is_checked_quickly_and_duplicates_still_fail():

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.0 (2026-12-27)
+
+ctfql can now hold the formulas that identification algorithms (ID, IDC, ID*, IDC*, transportability)
+return. It represents them; it does not run the algorithms.
+
+**Adapters need an update:** the terms of an `Expression` can now be a `Product`, `Ratio` or `Sum` as well
+as a `Query`, and a `Query` has a `source`. An adapter must convert or reject them; one that ignores
+`source` would mix up distributions. Linear combinations of queries give the same tree as before.
+
+- **Added:** products, quotients, parentheses and constants in expressions, `P(Y=1, X=1) / P(X=1)`, with
+  the nodes `Product` and `Ratio`. In Python, `*` and `/` also work between queries and expressions, and
+  `+` and `-` also accept numbers.
+- **Added:** sums over the values of a variable, `sum_{Z=z} P(Y=1 | Z=z) * P(Z=z)`, with the node `Sum`
+  and the builder function `sum_over`.
+- **Added:** named distributions, `P_{trial}(Y=1)`, stored in `Query.source`.
+- **Added:** the types `ctfql.Term` and `ctfql.Factor`.
+- **Changed:** some text and operations that raised an error are now valid: `2`, `1/P(Y=1)`, `p * q`, `p + 1`.
+
 ## 0.5.1 (2026-12-27)
 
 Fixes for extreme and malformed input. Ordinary queries parse as before.

@@ -15,13 +15,18 @@ from .ast import (
     Assignment,
     Atom,
     Expression,
+    Factor,
     Formula,
     Intervention,
     Nested,
     Node,
     Not,
     Or,
+    Product,
     Query,
+    Ratio,
+    Sum,
+    Term,
     Value,
 )
 
@@ -46,7 +51,7 @@ def format(node: Node) -> str:
     raise TypeError(f"Cannot format object of type {type(node).__name__}")
 
 
-def tree(node: Node | Formula | Intervention) -> str:
+def tree(node: Factor | Formula | Intervention) -> str:
     """Draw the syntax tree of any node, one node per line.
 
         >>> from ctfql import parse, tree
@@ -74,14 +79,24 @@ _Branch = tuple[str, list]
 def _describe(node: object) -> _Branch:
     if isinstance(node, Expression):
         children = []
-        for weight, query in node.terms:
-            label, below = _describe(query)
+        for weight, term in node.terms:
+            label, below = _describe(term)
             sign = "-" if weight < 0 else ""
             children.append((f"{sign}{_number(abs(weight))} * {label}", below))
         return ("Expression" if children else "Expression (empty)", children)
     if isinstance(node, Query):
         parts = [("atoms", node.atoms), ("evidence", node.evidence)]
-        return ("Query", [(name, [_describe(f) for f in part]) for name, part in parts if part])
+        label = "Query" if node.source is None else f"Query from {_name(node.source)}"
+        return (label, [(name, [_describe(f) for f in part]) for name, part in parts if part])
+    if isinstance(node, Product):
+        label = "Product" if node.factors else "Product (empty)"
+        return (label, [_describe(f) for f in node.factors])
+    if isinstance(node, Ratio):
+        parts = [("numerator", node.numerator), ("denominator", node.denominator)]
+        return ("Ratio", [(name, [_describe(part)]) for name, part in parts])
+    if isinstance(node, Sum):
+        bindings = [_describe(b) for b in node.bindings]
+        return ("Sum", [("bindings", bindings), ("body", [_describe(node.body)])])
     if isinstance(node, (And, Or)):
         return (type(node).__name__, [_describe(f) for f in node.operands])
     if isinstance(node, Not):
@@ -110,10 +125,8 @@ def _expression(expression: Expression) -> str:
     if not expression.terms:
         return "0"
     parts = []
-    for i, (weight, query) in enumerate(expression.terms):
-        body = _query(query)
-        if abs(weight) != 1:
-            body = f"{_number(abs(weight))} * {body}"
+    for i, (weight, term) in enumerate(expression.terms):
+        body = _weighted(abs(weight), term)
         if i == 0:
             parts.append(f"-{body}" if weight < 0 else body)
         else:
@@ -121,12 +134,61 @@ def _expression(expression: Expression) -> str:
     return "".join(parts)
 
 
+def _weighted(weight: Fraction, term: Term) -> str:
+    if term == Product(()):
+        return _number(weight)
+    if weight == 1:
+        return _term(term)
+    # Read from the left, "2 * (p + q) * r" doubles p and q: keep the weight outside.
+    text = f"({_term(term)})" if _starts_with_expression(term) else _term(term)
+    return f"{_number(weight)} * {text}"
+
+
+def _starts_with_expression(term: Factor) -> bool:
+    if isinstance(term, Product) and term.factors:
+        return _starts_with_expression(term.factors[0])
+    if isinstance(term, Ratio):
+        return _starts_with_expression(term.numerator)
+    return isinstance(term, Expression)
+
+
+def _term(term: Factor) -> str:
+    if isinstance(term, Query):
+        return _query(term)
+    if isinstance(term, Expression):
+        return f"({_expression(term)})"
+    if isinstance(term, Sum):
+        bindings = ", ".join(_assignment(b) for b in term.bindings)
+        return f"sum_{{{bindings}}} {_term(term.body)}"
+    if isinstance(term, Ratio):
+        numerator, denominator = _term(term.numerator), _term(term.denominator)
+        if _ends_with_sum(term.numerator):
+            numerator = f"({numerator})"
+        if isinstance(term.denominator, (Product, Ratio, Sum)):
+            denominator = f"({denominator})"
+        return f"{numerator} / {denominator}"
+    # A sum runs to the end of its term, so only the last factor can be one without parentheses.
+    last = len(term.factors) - 1
+    factors = [
+        f"({_term(f)})" if isinstance(f, Ratio) or (isinstance(f, Sum) and i < last) else _term(f)
+        for i, f in enumerate(term.factors)
+    ]
+    return " * ".join(factors) or "1"
+
+
+def _ends_with_sum(term: Factor) -> bool:
+    if isinstance(term, Product) and term.factors:
+        return isinstance(term.factors[-1], Sum)
+    return isinstance(term, Sum)
+
+
 def _query(query: Query) -> str:
+    symbol = "P" if query.source is None else f"P_{{{_name(query.source)}}}"
     gamma = ", ".join(_formula(f) for f in query.atoms)
     if not query.evidence:
-        return f"P({gamma})"
+        return f"{symbol}({gamma})"
     delta = ", ".join(_formula(f) for f in query.evidence)
-    return f"P({gamma} | {delta})"
+    return f"{symbol}({gamma} | {delta})"
 
 
 # How tightly each operator binds; a formula needs parentheses inside a tighter one.

@@ -23,27 +23,33 @@ from .ast import (
     Assignment,
     Atom,
     Expression,
+    Factor,
     Formula,
     Intervention,
     Nested,
     Node,
     Not,
     Or,
+    Product,
     Query,
+    Ratio,
+    Sum,
+    Term,
     Value,
 )
-from .builder import P, PotentialOutcome, Variable, variables
+from .builder import P, PotentialOutcome, Variable, sum_over, variables
 from .errors import QuerySyntaxError
 from .formatter import format, tree
 from .parser import parse, parse_expression, parse_query
 
-__version__ = "0.5.1"
+__version__ = "0.6.0"
 
 __all__ = [
     "And",
     "Assignment",
     "Atom",
     "Expression",
+    "Factor",
     "Formula",
     "Node",
     "Intervention",
@@ -52,14 +58,19 @@ __all__ = [
     "Or",
     "P",
     "PotentialOutcome",
+    "Product",
     "Query",
     "QuerySyntaxError",
+    "Ratio",
+    "Sum",
+    "Term",
     "Value",
     "Variable",
     "format",
     "parse",
     "parse_expression",
     "parse_query",
+    "sum_over",
     "tree",
     "variables",
     "__version__",

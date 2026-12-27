@@ -2,10 +2,13 @@
 
 Grammar (whitespace is ignored)::
 
-    expression     := "0" | ["+" | "-"] term (("+" | "-") term)*
-    term           := [weight ["*"]] query
-    weight         := NUMBER ["/" NUMBER]
-    query          := "P" "(" formula ("," formula)* ["|" condition ("," condition)*] ")"
+    expression     := ["+" | "-"] term (("+" | "-") term)*
+    term           := weight | [weight ["*"]] factor (("*" | "/") factor)*
+    weight         := NUMBER (("*" | "/") NUMBER)*
+    factor         := NUMBER | query | sum | "(" expression ")"
+    sum            := "sum" "_" "{" NAME "=" SYMBOL ("," NAME "=" SYMBOL)* "}" term
+    query          := "P" ["_" "{" NAME "}"] "(" formula ("," formula)* [evidence] ")"
+    evidence       := "|" condition ("," condition)*
     condition      := formula | do
     formula        := conjunct ("or" conjunct)*
     conjunct       := literal ("and" literal)*
@@ -20,7 +23,11 @@ Grammar (whitespace is ignored)::
 NAME is a letter followed by letters and digits, or any text without backticks written between
 backticks (`my_var`). "_" starts a subscript, so it cannot be part of a bare name. A SYMBOL is
 written like a NAME but may end in primes (x, x', y0''). INT is a non-negative integer; NUMBER
-(a weight) may also be a decimal or use an exponent. "0" alone is the empty expression.
+(a weight) may also be a decimal or use an exponent. "0" is the empty expression.
+
+"*" and "/" group from the left. A sum covers the rest of its term, up to the next "+", "-" or ")".
+The name in P_{trial}(...) says which distribution the probability comes from. "P" and "sum" are
+special only at the start of a factor, so variables can have those names.
 
 "not" binds tighter than "and", "and" tighter than "or", and the comma, which also means "and", is
 the loosest. The three words are still usable as names: "and" and "or" are operators only after a
@@ -34,6 +41,8 @@ included, so P(Y=1 | do(X=1), Z=0) is P(Y_{X=1}=1 | Z_{X=1}=0). A bare "do" is a
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from fractions import Fraction
 
@@ -49,7 +58,12 @@ from .ast import (
     Not,
     Or,
     Query,
+    Term,
     Value,
+    _constant,
+    _divide,
+    _multiply,
+    _sum,
 )
 from .errors import QuerySyntaxError
 
@@ -126,6 +140,7 @@ class _Parser:
         self.index = 0
         self.atoms: list[tuple[Atom, _Token]] = []  # atoms of the current query, with their start
         self.depth = 0  # how deeply the formula being read is nested
+        self.height = 0  # how many levels the last factor or term contains
 
     # -- token helpers -------------------------------------------------------
 
@@ -219,45 +234,114 @@ class _Parser:
         if self.current.kind != "END":
             raise self.error(f"Unexpected {self.describe(self.current)}{hint}")
 
+    @contextmanager
+    def nested(self) -> Iterator[None]:
+        """Count one level of nesting, and reject text that is nested too deeply."""
+        if self.depth >= _MAX_DEPTH:
+            raise self.error(f"Formula nested more than {_MAX_DEPTH} levels deep")
+        self.depth += 1
+        try:
+            yield
+        finally:
+            self.depth -= 1
+
     # -- grammar rules -------------------------------------------------------
 
-    def expression(self) -> list[tuple[Fraction, Query]]:
-        if self.current.kind == "NUMBER" and self.peek().kind == "END":
-            token = self.current
-            if self.expect_number() != 0:
-                raise self.error("A constant expression can only be 0", token)
-            return []
-        terms: list[tuple[Fraction, Query]] = []
-        sign = 1
+    def expression(self) -> tuple[Expression, int]:
+        """Parse an expression. Also return how many terms it was written with."""
+        terms: list[tuple[Fraction, Term]] = []
+        count, sign, height = 0, 1, 0
         if self.at_op("+", "-"):
             sign = -1 if self.advance().value == "-" else 1
         while True:
-            weight, query = self.term()
-            terms.append((sign * weight, query))
+            terms += [(sign * weight, term) for weight, term in self.term().terms]
+            count += 1
+            height = max(height, self.height)
             if not self.at_op("+", "-"):
-                return terms
+                self.height = height
+                return Expression(tuple(terms)), count
             sign = -1 if self.advance().value == "-" else 1
 
-    def term(self) -> tuple[Fraction, Query]:
-        weight = Fraction(1)
-        if self.current.kind == "NUMBER":
-            weight = self.expect_number()
-            if self.at_op("/"):
-                self.advance()
-                token = self.current
-                denominator = self.expect_number()
-                if denominator == 0:
-                    raise self.error("Division by zero", token)
-                weight /= denominator
+    def term(self) -> Expression:
+        only_numbers = self.current.kind == "NUMBER"
+        factors = [self.factor()]  # multiplied together at once, which sorts them only once
+        height = self.height
+        while True:
             if self.at_op("*"):
                 self.advance()
-        return weight, self.query()
+            elif self.at_op("/"):
+                self.advance()
+                start = self.current
+                divisor = self.factor()
+                # Dividing repeatedly nests as well: a / b / c is a ratio inside a ratio.
+                height = max(height, self.height) + 1
+                if height > _MAX_DEPTH:
+                    raise self.error(f"Formula nested more than {_MAX_DEPTH} levels deep", start)
+                only_numbers = only_numbers and start.kind == "NUMBER"
+                if not divisor.terms:
+                    raise self.error("Division by zero", start)
+                factors = [_divide(_multiply(factors), divisor)]
+                continue
+            elif not only_numbers or not (self.current.kind == "NAME" or self.at_op("(")):
+                self.height = height
+                return _multiply(factors)  # "*" is optional only after a leading weight
+            only_numbers = only_numbers and self.current.kind == "NUMBER"
+            factors.append(self.factor())
+            height = max(height, self.height)
+
+    def factor(self) -> Expression:
+        if self.current.kind == "NUMBER":
+            self.height = 0
+            return _constant(self.expect_number())
+        if self.at_word("sum"):
+            return self.sum()
+        if self.at_op("("):
+            with self.nested():
+                self.advance()
+                expression, _ = self.expression()
+                self.expect_op(")")
+                self.height += 1
+                return expression
+        self.height = 0
+        return Expression(((1, self.query()),))
+
+    def sum(self) -> Expression:
+        with self.nested():
+            self.advance()
+            self.expect_op("_")
+            self.expect_op("{")
+            bindings: list[Assignment] = []
+            while True:
+                variable = self.expect_name()
+                self.expect_op("=")
+                token = self.current
+                if token.kind != "NAME":
+                    raise self.error(
+                        "Expected a symbol to sum over, such as m in sum_{M=m}, "
+                        f"found {self.describe(token)}"
+                    )
+                if any(b.value == token.value for b in bindings):
+                    raise self.error(f"Symbol {token.value!r} given twice in the sum")
+                bindings.append(Assignment(variable, self.advance().value))
+                if not self.at_op(","):
+                    break
+                self.advance()
+            self.expect_op("}")
+            body = self.term()
+            self.height += 1
+            return _sum(tuple(bindings), body)
 
     def query(self) -> Query:
         token = self.current
         if token.kind != "NAME" or token.value != "P":
             raise self.error(f"Expected a query 'P(...)', found {self.describe(token)}")
         self.advance()
+        source = None
+        if self.at_op("_"):
+            self.advance()
+            self.expect_op("{")
+            source = self.expect_name()
+            self.expect_op("}")
         self.expect_op("(")
         self.atoms = []
         event = [self.formula()]
@@ -300,7 +384,7 @@ class _Parser:
                     )
             event = [_intervene(f, tuple(done)) for f in event]
             evidence = [_intervene(f, tuple(done)) for f in evidence]
-        return Query(tuple(event), tuple(evidence))
+        return Query(tuple(event), tuple(evidence), source)
 
     def formula(self) -> Formula:
         operands = [self.conjunct()]
@@ -319,10 +403,7 @@ class _Parser:
     def literal(self) -> Formula:
         if not (self.at_not() or self.at_op("(")):
             return self.atom()
-        if self.depth >= _MAX_DEPTH:
-            raise self.error(f"Formula nested more than {_MAX_DEPTH} levels deep")
-        self.depth += 1
-        try:
+        with self.nested():
             if self.at_not():
                 self.advance()
                 return Not(self.literal())
@@ -330,8 +411,6 @@ class _Parser:
             formula = self.formula()
             self.expect_op(")")
             return formula
-        finally:
-            self.depth -= 1
 
     def do(self, assignments: list[Intervention]) -> None:
         """Parse `do(...)` and append its assignments to `assignments`."""
@@ -400,18 +479,21 @@ def parse_query(text: str) -> Query:
 
 
 def parse_expression(text: str) -> Expression:
-    """Parse a linear combination of queries, e.g. "P(Y_{X=1}=1) - 1/2 * P(Y_{X=0}=1)".
+    """Parse an expression, e.g. "P(Y_{X=1}=1) - 1/2 * P(Y_{X=0}=1)".
 
-    Weights are exact fractions. Weights of repeated queries are added and queries whose weights
+    Besides linear combinations, this covers products, quotients and sums over the values of a
+    variable, e.g. "sum_{Z=z} P(Y=1 | X=1, Z=z) * P(Z=z)".
+
+    Weights are exact fractions. Weights of repeated terms are added and terms whose weights
     cancel are dropped. "0" is the empty expression.
 
     Raises:
         QuerySyntaxError: If the text is not valid.
     """
     parser = _Parser(text)
-    terms = parser.expression()
+    expression, _ = parser.expression()
     parser.expect_end()
-    return Expression(tuple(terms))
+    return expression
 
 
 def parse(text: str) -> Node:
@@ -424,9 +506,10 @@ def parse(text: str) -> Node:
         QuerySyntaxError: If the text is not valid.
     """
     parser = _Parser(text)
-    terms = parser.expression()
+    expression, count = parser.expression()
     parser.expect_end()
-    expression = Expression(tuple(terms))
-    if len(expression.terms) == 1 and len(terms) == 1 and expression.terms[0][0] == 1:
-        return expression.terms[0][1]
+    if count == 1 and len(expression.terms) == 1:
+        weight, term = expression.terms[0]
+        if weight == 1 and isinstance(term, Query):
+            return term
     return expression

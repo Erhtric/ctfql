@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from .ast import (
     Assignment,
     Atom,
+    Expression,
+    Factor,
     Formula,
     Intervention,
     Nested,
@@ -29,10 +31,12 @@ from .ast import (
     Value,
     _check_name,
     _check_subscript,
+    _Linear,
     _sorted_subscript,
+    _sum,
 )
 
-__all__ = ["P", "PotentialOutcome", "Variable", "variables"]
+__all__ = ["P", "PotentialOutcome", "Variable", "sum_over", "variables"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +99,35 @@ def variables(*names: str) -> tuple[Variable, ...]:
     return tuple(Variable(name) for name in names)
 
 
-def P(*events: Formula, given: Formula | Iterable[Formula] = ()) -> Query:
-    """The query `P(event, ... | given, ...)`. `given` is one formula or several."""
-    return Query(events, (given,) if isinstance(given, Formula) else tuple(given))
+def P(
+    *events: Formula, given: Formula | Iterable[Formula] = (), source: str | None = None
+) -> Query:
+    """The query `P(event, ... | given, ...)`, or `P_{source}(...)` with a `source`.
+
+    `given` is one formula or several.
+    """
+    return Query(events, (given,) if isinstance(given, Formula) else tuple(given), source)
+
+
+def sum_over(*bindings: Atom, of: Factor) -> Expression:
+    """The sum of an expression over the values of variables.
+
+    Each binding is an atom that gives a variable a symbol, to be used inside `of`:
+
+        >>> from ctfql import P, format, sum_over, variables
+        >>> Y, Z = variables("Y", "Z")
+        >>> z = Z.equals("z")
+        >>> format(sum_over(z, of=P(Y.equals(1), given=z) * P(z)))
+        'sum_{Z=z} P(Y=1 | Z=z) * P(Z=z)'
+
+    Raises:
+        ValueError: If a binding is not of this form, or there are none.
+    """
+    for binding in bindings:
+        if not isinstance(binding, Atom) or binding.subscript or isinstance(binding.value, int):
+            raise ValueError(
+                f"A sum needs atoms with a symbol, such as M.equals('m'); got {binding!r}"
+            )
+    if not isinstance(of, _Linear):
+        raise ValueError(f"A sum needs a query or an expression to add up, got {of!r}")
+    return _sum(tuple(Assignment(b.variable, b.value) for b in bindings), of)
