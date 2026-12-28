@@ -142,7 +142,8 @@ def _check_subscript(
 # Sort keys rules:
 # Integers come before symbols
 # Symbols before categories
-# Assignments before nested interventions, so that keys of different kinds never compare an int with a str.
+# Assignments before nested interventions, so that keys of different kinds never compare
+# an int with a str.
 
 
 def _value_key(value: Value) -> tuple:
