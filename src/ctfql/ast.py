@@ -80,14 +80,19 @@ __all__ = [
 
 def _check_name(name: object, what: str) -> None:
     if not isinstance(name, str) or not name or "`" in name:
-        raise ValueError(f"{what} must be a non-empty string without backticks, got {name!r}")
+        raise ValueError(
+            f"{what} must be a non-empty string without backticks, got {name!r}"
+        )
 
 
 @dataclass(frozen=True, slots=True)
 class Category:
-    """A value that is a word: `"low"` in `S="low"`.
+    """Within a string, we assume that an assignemnt involving a substring
+    delimited by "" is a label denoting a category in the domain of the variable.
+    For instance, `"low"` in `S="low"`.
 
-    Unlike a symbol, which stands for some value, a category is itself a value of the variable.
+    Unlike a symbol, which stands for some value, a category is itself a value
+    of the variable.
     """
 
     name: str
@@ -117,7 +122,9 @@ def _check_value(value: object, what: str) -> None:
     )
 
 
-def _check_subscript(subscript: tuple[Intervention, ...], what: str, nested: bool) -> None:
+def _check_subscript(
+    subscript: tuple[Intervention, ...], what: str, nested: bool
+) -> None:
     """Check a subscript; `nested` says whether it may hold `Nested` interventions."""
     if not isinstance(subscript, tuple) or not all(
         isinstance(a, (Assignment, Nested)) for a in subscript
@@ -132,8 +139,10 @@ def _check_subscript(subscript: tuple[Intervention, ...], what: str, nested: boo
         raise ValueError(f"{what} intervenes on {duplicates} more than once")
 
 
-# Sort keys. Integers come before symbols, symbols before categories, and assignments before nested
-# interventions, so that keys of different kinds never compare an int with a str.
+# Sort keys rules:
+# Integers come before symbols
+# Symbols before categories
+# Assignments before nested interventions, so that keys of different kinds never compare an int with a str.
 
 
 def _value_key(value: Value) -> tuple:
@@ -162,7 +171,7 @@ def _sorted_subscript(subscript: tuple[Intervention, ...]) -> tuple[Intervention
 
 @dataclass(frozen=True, slots=True)
 class Assignment:
-    """An intervention that sets a variable to a value: `X=1` or `X=x`."""
+    """Within string, an intervention that sets a variable to a value: `X=1` or `X=x`."""
 
     variable: str
     value: Value
@@ -186,7 +195,9 @@ class Nested:
         _check_name(self.variable, "Variable name")
         _check_subscript(self.subscript, f"Subscript of {self.variable}", nested=False)
         if not self.subscript:
-            raise ValueError(f"Nested intervention on {self.variable} needs a non-empty subscript")
+            raise ValueError(
+                f"Nested intervention on {self.variable} needs a non-empty subscript"
+            )
         object.__setattr__(self, "subscript", _sorted_subscript(self.subscript))
 
 
@@ -263,9 +274,8 @@ class _Comparable:
 @dataclass(frozen=True, slots=True)
 class PotentialOutcome(_Comparable):
     """A variable under interventions, `Y_{X=1}`, or under none, `Y_{}`.
-
-    It has no value, so it is not an event: give it a value with `equals`, or compare it. Directly
-    in a query it is a free variable, which stands for each of its values: `P(Y | X)`.
+    In particular, it can be found under the name Counterfactual Variable as it is
+    a Random Variable appearing in a model that has been intervened on.
     """
 
     variable: str
@@ -273,7 +283,9 @@ class PotentialOutcome(_Comparable):
 
     def __post_init__(self) -> None:
         _check_name(self.variable, "Variable name")
-        _check_subscript(self.interventions, f"Subscript of {self.variable}", nested=True)
+        _check_subscript(
+            self.interventions, f"Subscript of {self.variable}", nested=True
+        )
         object.__setattr__(self, "interventions", _sorted_subscript(self.interventions))
 
     def _outcome(self) -> PotentialOutcome:
@@ -310,7 +322,9 @@ class Comparison(_Logical):
         if not isinstance(self.right, PotentialOutcome):
             _check_value(self.right, f"The value compared with {self.left.variable}")
             if self.operator == "=":
-                raise ValueError("Use an Atom to say that a variable is equal to a value")
+                raise ValueError(
+                    "Use an Atom to say that a variable is equal to a value"
+                )
             return
         swap = self.operator in (">", ">=")
         if self.operator == "=":
@@ -328,16 +342,22 @@ def _outcome_key(outcome: PotentialOutcome) -> tuple:
 
 def _operands(kind: type[And] | type[Or], operands: object) -> tuple[Formula, ...]:
     """Check the operands of an `And` or `Or`, merge nested ones of the same kind, and sort."""
-    if not isinstance(operands, tuple) or not all(isinstance(f, _Logical) for f in operands):
+    if not isinstance(operands, tuple) or not all(
+        isinstance(f, _Logical) for f in operands
+    ):
         raise ValueError(f"{kind.__name__} operands must be a tuple of formulas")
     if len(operands) < 2:
         raise ValueError(f"{kind.__name__} needs at least two operands")
     return tuple(sorted(_merge(kind, operands), key=_formula_key))
 
 
-def _merge(kind: type[And] | type[Or], formulas: tuple[Formula, ...]) -> tuple[Formula, ...]:
+def _merge(
+    kind: type[And] | type[Or], formulas: tuple[Formula, ...]
+) -> tuple[Formula, ...]:
     # Operands are already merged, so one level is enough.
-    return tuple(g for f in formulas for g in (f.operands if isinstance(f, kind) else (f,)))
+    return tuple(
+        g for f in formulas for g in (f.operands if isinstance(f, kind) else (f,))
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -368,7 +388,9 @@ class Not(_Logical):
 
     def __post_init__(self) -> None:
         if not isinstance(self.operand, _Logical):
-            raise ValueError(f"The operand of Not must be a formula, got {self.operand!r}")
+            raise ValueError(
+                f"The operand of Not must be a formula, got {self.operand!r}"
+            )
 
 
 Formula = Atom | Comparison | And | Or | Not
@@ -414,7 +436,9 @@ class _Linear:
         for w, t in other._terms():
             merged[t] = merged.get(t, Fraction(0)) + w
         expression = object.__new__(Expression)
-        object.__setattr__(expression, "terms", tuple((w, t) for t, w in merged.items() if w != 0))
+        object.__setattr__(
+            expression, "terms", tuple((w, t) for t, w in merged.items() if w != 0)
+        )
         return expression
 
     def __radd__(self, other: float | Fraction) -> Expression:
@@ -438,7 +462,9 @@ class _Linear:
     def __mul__(self, other: Node | Term | float | Fraction) -> Expression:
         if isinstance(other, (Rational, float)):
             return self._scaled(_weight(other))
-        return _multiply((self, other)) if isinstance(other, _Linear) else NotImplemented
+        return (
+            _multiply((self, other)) if isinstance(other, _Linear) else NotImplemented
+        )
 
     __rmul__ = __mul__
 
@@ -476,7 +502,8 @@ class Query(_Linear):
         if not isinstance(self.atoms, tuple) or not self.atoms:
             raise ValueError("A query needs at least one atom")
         if not isinstance(self.evidence, tuple) or not all(
-            isinstance(f, (_Logical, PotentialOutcome)) for f in self.atoms + self.evidence
+            isinstance(f, (_Logical, PotentialOutcome))
+            for f in self.atoms + self.evidence
         ):
             raise ValueError("Query atoms and evidence must be tuples of formulas")
         atoms, evidence = _merge(And, self.atoms), _merge(And, self.evidence)
@@ -526,7 +553,9 @@ def _factor(value: object, what: str) -> Factor:
     with a single term of weight 1 is replaced by that term.
     """
     if not isinstance(value, _Linear):
-        raise ValueError(f"{what} must be a query or a combination of queries, got {value!r}")
+        raise ValueError(
+            f"{what} must be a query or a combination of queries, got {value!r}"
+        )
     if isinstance(value, Expression) and len(value.terms) < 2:
         if not value.terms or value.terms[0][0] != 1:
             raise ValueError(
@@ -551,9 +580,13 @@ class Product(_Linear):
         if not isinstance(self.factors, tuple):
             raise ValueError("Product factors must be a tuple")
         checked = (_factor(f, "A factor") for f in self.factors)
-        factors = [g for f in checked for g in (f.factors if isinstance(f, Product) else (f,))]
+        factors = [
+            g for f in checked for g in (f.factors if isinstance(f, Product) else (f,))
+        ]
         if len(factors) == 1:
-            raise ValueError("Product needs at least two factors, or none for the constant 1")
+            raise ValueError(
+                "Product needs at least two factors, or none for the constant 1"
+            )
         object.__setattr__(self, "factors", tuple(sorted(factors, key=_term_key)))
 
 
@@ -568,7 +601,9 @@ class Ratio(_Linear):
         object.__setattr__(self, "numerator", _factor(self.numerator, "The numerator"))
         denominator = _factor(self.denominator, "The denominator")
         if denominator == _ONE:
-            raise ValueError("The denominator cannot be a constant: use a weight instead")
+            raise ValueError(
+                "The denominator cannot be a constant: use a weight instead"
+            )
         object.__setattr__(self, "denominator", denominator)
 
 
@@ -590,8 +625,13 @@ class Sum(_Linear):
     def __post_init__(self) -> None:
         if not isinstance(self.bindings, tuple) or not self.bindings:
             raise ValueError("Sum needs at least one binding")
-        if not all(isinstance(b, Assignment) and isinstance(b.value, str) for b in self.bindings):
-            raise ValueError("Sum bindings must be Assignments of a symbol, such as M=m")
+        if not all(
+            isinstance(b, Assignment) and isinstance(b.value, str)
+            for b in self.bindings
+        ):
+            raise ValueError(
+                "Sum bindings must be Assignments of a symbol, such as M=m"
+            )
         bindings, body = self.bindings, _factor(self.body, "The body of a sum")
         symbols = {b.value for b in bindings}
         if len(symbols) < len(bindings):
@@ -620,17 +660,25 @@ class Expression(_Linear):
 
     def __post_init__(self) -> None:
         if not isinstance(self.terms, tuple):
-            raise ValueError("Expression terms must be a tuple of (weight, Query) pairs")
+            raise ValueError(
+                "Expression terms must be a tuple of (weight, Query) pairs"
+            )
         merged: dict[Term, Fraction] = {}
         for entry in self.terms:
-            if not isinstance(entry, tuple) or len(entry) != 2 or not isinstance(entry[1], Term):
+            if (
+                not isinstance(entry, tuple)
+                or len(entry) != 2
+                or not isinstance(entry[1], Term)
+            ):
                 raise ValueError(
                     "Each term must be a (weight, Query) pair, or have a Product, Ratio or Sum in "
                     f"place of the Query, got {entry!r}"
                 )
             weight, term = entry
             merged[term] = merged.get(term, Fraction(0)) + _weight(weight)
-        object.__setattr__(self, "terms", tuple((w, t) for t, w in merged.items() if w != 0))
+        object.__setattr__(
+            self, "terms", tuple((w, t) for t, w in merged.items() if w != 0)
+        )
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Expression):
@@ -652,15 +700,23 @@ def _term_key(term: Factor) -> tuple:
     # The leading number keeps keys of different kinds from being compared any further. Sums come
     # last, because written last in a product they need no parentheses.
     if isinstance(term, Query):
-        atoms, evidence = (tuple(map(_formula_key, part)) for part in (term.atoms, term.evidence))
+        atoms, evidence = (
+            tuple(map(_formula_key, part)) for part in (term.atoms, term.evidence)
+        )
         return (0, term.source or "", atoms, evidence)
     if isinstance(term, Ratio):
         return (1, _term_key(term.numerator), _term_key(term.denominator))
-    if isinstance(term, Expression):  # equality ignores the order of terms, so the key must too
+    if isinstance(
+        term, Expression
+    ):  # equality ignores the order of terms, so the key must too
         return (2, tuple(sorted((_term_key(t), w) for w, t in term.terms)))
     if isinstance(term, Product):
         return (3, tuple(map(_term_key, term.factors)))
-    return (4, tuple((b.variable, b.value) for b in term.bindings), _term_key(term.body))
+    return (
+        4,
+        tuple((b.variable, b.value) for b in term.bindings),
+        _term_key(term.body),
+    )
 
 
 _ONE = Product(())
@@ -689,7 +745,9 @@ def _multiply(values: Iterable[_Linear]) -> Expression:
             return Expression(())
         if isinstance(factor, Expression) and not factors:
             factors, weight = [factor._scaled(weight)], Fraction(1)
-        elif factor == _ONE and len(factors) == 1 and isinstance(factors[0], Expression):
+        elif (
+            factor == _ONE and len(factors) == 1 and isinstance(factors[0], Expression)
+        ):
             factors = [factors[0]._scaled(w)]
         else:
             weight *= w

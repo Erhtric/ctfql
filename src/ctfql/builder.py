@@ -64,8 +64,12 @@ class Variable(_Comparable):
             ValueError: If there are no interventions, or one of them is not of these forms.
         """
         if not interventions:
-            raise ValueError(f"Subscript of {self.name} needs at least one intervention")
-        return PotentialOutcome(self.name, tuple(_intervention(i) for i in interventions))
+            raise ValueError(
+                f"Subscript of {self.name} needs at least one intervention"
+            )
+        return PotentialOutcome(
+            self.name, tuple(_intervention(i) for i in interventions)
+        )
 
 
 def _intervention(item: object) -> Intervention:
@@ -87,7 +91,9 @@ def variables(*names: str) -> tuple[Variable, ...]:
 Entry = Formula | Variable | PotentialOutcome
 
 
-def P(*events: Entry, given: Entry | Iterable[Entry] = (), source: str | None = None) -> Query:
+def P(
+    *events: Entry, given: Entry | Iterable[Entry] = (), source: str | None = None
+) -> Query:
     """The query `P(event, ... | given, ...)`, or `P_{source}(...)` with a `source`.
 
     `given` is one formula or several. A variable or potential outcome without a value is free:
@@ -116,7 +122,11 @@ def sum_over(*bindings: Atom, of: Factor) -> Expression:
         ValueError: If a binding is not of this form, or there are none.
     """
     for binding in bindings:
-        if not isinstance(binding, Atom) or binding.subscript or not isinstance(binding.value, str):
+        if (
+            not isinstance(binding, Atom)
+            or binding.subscript
+            or not isinstance(binding.value, str)
+        ):
             raise ValueError(
                 f"A sum needs atoms with a symbol, such as M.equals('m'); got {binding!r}"
             )
